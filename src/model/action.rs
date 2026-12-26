@@ -18,7 +18,7 @@ impl CoordTarget {
 
     pub fn summary(self) -> String {
         match self {
-            Self::CurrentCursor => "当前鼠标位置".to_owned(),
+            Self::CurrentCursor => "当前鼠标".to_owned(),
             Self::Fixed { x, y } => format!("({x}, {y})"),
         }
     }

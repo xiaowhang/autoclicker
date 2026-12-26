@@ -87,11 +87,11 @@ pub fn show_macro_panel(
                                         let theme = ui.theme();
 
                                         let row_bg = if is_running {
-                                            theme.success.alpha(0.14)
+                                            theme.success.alpha(0.16)
                                         } else if is_selected {
-                                            theme.accent.alpha(0.12)
+                                            theme.accent.alpha(0.16)
                                         } else {
-                                            theme.muted.alpha(0.55)
+                                            theme.muted.alpha(0.75)
                                         };
                                         let border_color = if is_running {
                                             theme.success
@@ -123,7 +123,7 @@ pub fn show_macro_panel(
                                                         {
                                                             changed = true;
                                                         }
-                                                        let title = step.display_title(idx);
+                                                        let title = step.card_title(idx);
                                                         {
                                                             let txt =
                                                                 ui.text(title).truncate().w_fill();
@@ -139,27 +139,14 @@ pub fn show_macro_panel(
                                                     },
                                                 );
 
-                                                // 第二行：后置延时摘要 + 复制/删除图标按钮
+                                                // 第二行：合并动作摘要与后置延时 + 复制/删除图标按钮
                                                 ui.row().w_fill().gap(4).items_center().children(
                                                     |ui| {
-                                                        let delay_info = if step.jitter_after_ms > 0
-                                                        {
-                                                            format!(
-                                                                "后置 {}±{}ms",
-                                                                step.delay_after_ms,
-                                                                step.jitter_after_ms
-                                                            )
-                                                        } else {
-                                                            format!(
-                                                                "后置 {}ms",
-                                                                step.delay_after_ms
-                                                            )
-                                                        };
-                                                        ui.text(delay_info)
+                                                        ui.text(step.card_subtitle())
                                                             .text_sm()
                                                             .truncate()
+                                                            .w_fill()
                                                             .muted();
-                                                        ui.spacer();
                                                         if ui
                                                             .button("复制步骤")
                                                             .icon(IconName::Copy)
@@ -230,8 +217,9 @@ pub fn show_macro_panel(
                         changed = true;
                     }
 
-                    ui.text("提示：拖拽卡片可调整步骤顺序，Alt+↑/↓ 支持键盘排序")
+                    ui.text("拖拽可调顺序 · Alt+↑/↓ 键盘排序")
                         .text_sm()
+                        .truncate()
                         .muted();
                 }
             });
@@ -241,186 +229,190 @@ pub fn show_macro_panel(
             .fill()
             .scrollbar(Scrollbar::Auto)
             .children(|ui| {
-                ui.column().w_fill().min_w(0).pr(10).gap(12).children(|ui| {
-                    // 卡片 1：当前选中步骤编辑器
-                    ui.column()
-                        .w_fill()
-                        .min_w(0)
-                        .p(14)
-                        .gap(10)
-                        .bg_surface()
-                        .bordered()
-                        .rounded_lg()
-                        .children(|ui| {
-                            if let Some(step) = profile.macro_steps.get_mut(*selected_idx) {
-                                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                                    ui.heading(format!("编辑步骤 #{}", *selected_idx + 1));
-                                    ui.spacer();
-                                    if ui.switch(&mut step.enabled, "启用").changed() {
-                                        changed = true;
-                                    }
-                                });
-                                ui.separator();
+                ui.column()
+                    .w_fill()
+                    .min_w(0)
+                    .pr(10)
+                    .pb(16)
+                    .gap(12)
+                    .children(|ui| {
+                        // 卡片 1：当前选中步骤编辑器
+                        ui.column()
+                            .w_fill()
+                            .min_w(0)
+                            .p(14)
+                            .gap(10)
+                            .bg_surface()
+                            .bordered()
+                            .rounded_lg()
+                            .children(|ui| {
+                                if let Some(step) = profile.macro_steps.get_mut(*selected_idx) {
+                                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                                        ui.heading(format!("编辑步骤 #{}", *selected_idx + 1));
+                                        ui.spacer();
+                                        if ui.switch(&mut step.enabled, "启用").changed() {
+                                            changed = true;
+                                        }
+                                    });
+                                    ui.separator();
 
-                                ui.row()
-                                    .w_fill()
-                                    .min_w(0)
-                                    .gap(10)
-                                    .items_center()
-                                    .children(|ui| {
-                                        ui.text("步骤备注").w(LABEL_W).truncate().muted();
+                                    ui.row().w_fill().min_w(0).gap(10).items_center().children(
+                                        |ui| {
+                                            ui.text("步骤备注").w(LABEL_W).truncate().muted();
+                                            if ui
+                                                .text_input(&mut step.label)
+                                                .small()
+                                                .placeholder("可选备注，如：点击确认按钮")
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        },
+                                    );
+
+                                    changed |= show_action_editor(
+                                        ui,
+                                        &mut step.action,
+                                        false,
+                                        pick_hotkey,
+                                        live_cursor,
+                                    );
+
+                                    ui.separator();
+
+                                    // 独立行 1：单步重复
+                                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                        ui.text("单步重复").w(LABEL_W).truncate().muted();
                                         if ui
-                                            .text_input(&mut step.label)
+                                            .number_input(&mut step.repeat, 1..=9999)
                                             .small()
-                                            .placeholder("可选备注，如：点击确认按钮")
+                                            .w(72)
                                             .changed()
                                         {
                                             changed = true;
                                         }
+                                        ui.text("次").text_sm().truncate().muted();
                                     });
 
-                                changed |= show_action_editor(
-                                    ui,
-                                    &mut step.action,
-                                    false,
-                                    pick_hotkey,
-                                    live_cursor,
-                                );
+                                    // 独立行 2：后置延时与随机抖动（各自紧凑，不再挤压折行）
+                                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                        ui.text("后置延时").w(LABEL_W).truncate().muted();
+                                        if ui
+                                            .number_input(&mut step.delay_after_ms, 0..=3_600_000)
+                                            .step(50)
+                                            .small()
+                                            .w(72)
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.text("ms").text_sm().truncate().muted();
+                                        ui.text("±").ml(6).text_sm().truncate().muted();
+                                        if ui
+                                            .number_input(&mut step.jitter_after_ms, 0..=600_000)
+                                            .step(10)
+                                            .small()
+                                            .w(64)
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.text("ms").text_sm().truncate().muted();
+                                    });
+                                } else {
+                                    ui.empty("未选中步骤")
+                                        .description("请在左侧新增或选择一个宏步骤进行编辑。");
+                                }
+                            });
 
-                                ui.separator();
-
-                                // 独立行 1：单步重复
-                                ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                    ui.text("单步重复").w(LABEL_W).truncate().muted();
-                                    if ui
-                                        .number_input(&mut step.repeat, 1..=9999)
-                                        .small()
-                                        .w(72)
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    ui.text("次").text_sm().truncate().muted();
-                                });
-
-                                // 独立行 2：后置延时与随机抖动（各自紧凑，不再挤压折行）
-                                ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                    ui.text("后置延时").w(LABEL_W).truncate().muted();
-                                    if ui
-                                        .number_input(&mut step.delay_after_ms, 0..=3_600_000)
-                                        .step(50)
-                                        .small()
-                                        .w(72)
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    ui.text("ms").text_sm().truncate().muted();
-                                    ui.text("±").ml(6).text_sm().truncate().muted();
-                                    if ui
-                                        .number_input(&mut step.jitter_after_ms, 0..=600_000)
-                                        .step(10)
-                                        .small()
-                                        .w(64)
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    ui.text("ms").text_sm().truncate().muted();
-                                });
+                        // 卡片 2：宏循环与停止条件（可折叠卡片，折叠态用胶囊展示摘要）
+                        let loop_summary = {
+                            let delay_part = if profile.macro_loop_jitter_ms > 0 {
+                                format!(
+                                    "间隔 {}±{}ms",
+                                    profile.macro_loop_delay_ms, profile.macro_loop_jitter_ms
+                                )
                             } else {
-                                ui.empty("未选中步骤")
-                                    .description("请在左侧新增或选择一个宏步骤进行编辑。");
-                            }
-                        });
-
-                    // 卡片 2：宏循环与停止条件（可折叠卡片，折叠态用胶囊展示摘要）
-                    let loop_summary = {
-                        let delay_part = if profile.macro_loop_jitter_ms > 0 {
-                            format!(
-                                "间隔 {}±{}ms",
-                                profile.macro_loop_delay_ms, profile.macro_loop_jitter_ms
-                            )
-                        } else {
-                            format!("间隔 {}ms", profile.macro_loop_delay_ms)
-                        };
-                        format!(
-                            "{delay_part} · {}",
-                            stop_condition_summary(profile.stop_condition, "轮")
-                        )
-                    };
-
-                    ui.column()
-                        .w_fill()
-                        .min_w(0)
-                        .p(14)
-                        .gap(10)
-                        .bg_surface()
-                        .bordered()
-                        .rounded_lg()
-                        .children(|ui| {
-                            let chevron = if *loop_card_expanded {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
+                                format!("间隔 {}ms", profile.macro_loop_delay_ms)
                             };
-                            let (_, header_resp) = ui
-                                .row()
-                                .w_fill()
-                                .gap(8)
-                                .items_center()
-                                .children_with_response(|ui| {
-                                    ui.icon(chevron).size(16);
-                                    ui.heading("宏循环与停止条件");
-                                    ui.spacer();
-                                    ui.badge(loop_summary);
-                                });
-                            if header_resp.clicked() {
-                                *loop_card_expanded = !*loop_card_expanded;
-                            }
+                            format!(
+                                "{delay_part} · {}",
+                                stop_condition_summary(profile.stop_condition, "轮")
+                            )
+                        };
 
-                            if *loop_card_expanded {
-                                ui.separator();
+                        ui.column()
+                            .w_fill()
+                            .min_w(0)
+                            .p(14)
+                            .gap(10)
+                            .bg_surface()
+                            .bordered()
+                            .rounded_lg()
+                            .children(|ui| {
+                                let chevron = if *loop_card_expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                };
+                                let (_, header_resp) = ui
+                                    .row()
+                                    .w_fill()
+                                    .gap(8)
+                                    .items_center()
+                                    .children_with_response(|ui| {
+                                        ui.icon(chevron).size(16);
+                                        ui.heading("宏循环与停止条件");
+                                        ui.spacer();
+                                        ui.badge(loop_summary);
+                                    });
+                                if header_resp.clicked() {
+                                    *loop_card_expanded = !*loop_card_expanded;
+                                }
 
-                                ui.row().w_fill().gap(8).items_center().children(|ui| {
-                                    ui.text("轮次间隔").w(LABEL_W).truncate().muted();
-                                    if ui
-                                        .number_input(
-                                            &mut profile.macro_loop_delay_ms,
-                                            0..=3_600_000,
-                                        )
-                                        .step(100)
-                                        .small()
-                                        .w(72)
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    ui.text("ms").text_sm().truncate().muted();
-                                    ui.text("±").ml(6).text_sm().truncate().muted();
-                                    if ui
-                                        .number_input(
-                                            &mut profile.macro_loop_jitter_ms,
-                                            0..=600_000,
-                                        )
-                                        .step(20)
-                                        .small()
-                                        .w(64)
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                    ui.text("ms").text_sm().truncate().muted();
-                                });
+                                if *loop_card_expanded {
+                                    ui.separator();
 
-                                changed |= show_stop_condition(
-                                    ui,
-                                    &mut profile.stop_condition,
-                                    "指定轮次",
-                                );
-                            }
-                        });
-                });
+                                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                        ui.text("轮次间隔").w(LABEL_W).truncate().muted();
+                                        if ui
+                                            .number_input(
+                                                &mut profile.macro_loop_delay_ms,
+                                                0..=3_600_000,
+                                            )
+                                            .step(100)
+                                            .small()
+                                            .w(72)
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.text("ms").text_sm().truncate().muted();
+                                        ui.text("±").ml(6).text_sm().truncate().muted();
+                                        if ui
+                                            .number_input(
+                                                &mut profile.macro_loop_jitter_ms,
+                                                0..=600_000,
+                                            )
+                                            .step(20)
+                                            .small()
+                                            .w(64)
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                        ui.text("ms").text_sm().truncate().muted();
+                                    });
+
+                                    changed |= show_stop_condition(
+                                        ui,
+                                        &mut profile.stop_condition,
+                                        "指定轮次",
+                                        "轮",
+                                    );
+                                }
+                            });
+                    });
             });
     });
 

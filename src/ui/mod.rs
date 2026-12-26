@@ -4,5 +4,6 @@ pub mod dialogs;
 pub mod icon;
 pub mod macro_panel;
 pub mod quick_panel;
+pub mod theme;
 
 pub use app::AutoClickerApp;

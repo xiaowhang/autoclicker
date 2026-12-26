@@ -92,17 +92,39 @@ impl MacroStep {
         }
     }
 
-    pub fn display_title(&self, index: usize) -> String {
-        let base = if self.label.trim().is_empty() {
-            self.action.summary()
+    /// 卡片第一行标题：仅展示序号与备注（无备注时展示简短动作类型），避免关键信息被截断。
+    pub fn card_title(&self, index: usize) -> String {
+        let label = self.label.trim();
+        let heading = if label.is_empty() {
+            match &self.action {
+                Action::MouseButton { .. } => "鼠标按键",
+                Action::MouseMove { .. } => "鼠标移动",
+                Action::MouseWheel { .. } => "鼠标滚轮",
+                Action::KeyTap { .. } => "键盘按键",
+                Action::KeyPress { .. } => "按下按键",
+                Action::KeyRelease { .. } => "抬起按键",
+                Action::TypeText { .. } => "输入文本",
+                Action::Delay { .. } => "等待延时",
+            }
         } else {
-            format!("{} · {}", self.label.trim(), self.action.summary())
+            label
         };
         if self.repeat > 1 {
-            format!("#{} {} ×{}", index + 1, base, self.repeat)
+            format!("#{} {} ×{}", index + 1, heading, self.repeat)
         } else {
-            format!("#{} {}", index + 1, base)
+            format!("#{} {}", index + 1, heading)
         }
+    }
+
+    /// 卡片第二行副标题：合并关键动作细节与后置延时，不点开即可看清执行逻辑。
+    pub fn card_subtitle(&self) -> String {
+        let action_desc = self.action.summary();
+        let delay = if self.jitter_after_ms > 0 {
+            format!("后置 {}±{}ms", self.delay_after_ms, self.jitter_after_ms)
+        } else {
+            format!("后置 {}ms", self.delay_after_ms)
+        };
+        format!("{action_desc} · {delay}")
     }
 }
 

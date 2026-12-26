@@ -444,7 +444,7 @@ impl AutoClickerApp {
                 }
 
                 if self.dirty {
-                    ui.badge("未保存").primary();
+                    ui.badge("未保存").warning();
                 }
 
                 let more_trigger = ui

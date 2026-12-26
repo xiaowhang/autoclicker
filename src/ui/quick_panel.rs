@@ -106,7 +106,8 @@ pub fn show_quick_panel(
                             }
                         });
 
-                        changed |= show_stop_condition(ui, &mut profile.stop_condition, "指定次数");
+                        changed |=
+                            show_stop_condition(ui, &mut profile.stop_condition, "指定次数", "次");
                     });
             });
         });

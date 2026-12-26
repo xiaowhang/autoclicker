@@ -1,4 +1,4 @@
-use cpui::Ui;
+use cpui::{IconName, Ui};
 
 use crate::model::action::{Action, ActionKind, CoordTarget, MouseActionKind, MouseButton};
 use crate::model::key::{HotkeyBinding, VirtualKey};
@@ -83,11 +83,12 @@ pub fn show_action_editor(
                     changed = true;
                 }
                 if ui
-                    .button("填入当前")
+                    .button(format!("取点 ({})", pick_hotkey.display_text()))
+                    .icon(IconName::Locate)
                     .outline()
                     .small()
                     .tooltip(format!(
-                        "也可将鼠标移至目标点后直接按 {} 全局取点",
+                        "点击填入当前鼠标坐标；也可把鼠标移至目标点后直接按 {} 全局捕获",
                         pick_hotkey.display_text()
                     ))
                     .clicked()
@@ -96,12 +97,6 @@ pub fn show_action_editor(
                     *y = live_cursor.1;
                     changed = true;
                 }
-            });
-            ui.row().w_fill().gap(6).items_center().children(|ui| {
-                ui.text("").w(LABEL_W);
-                ui.text("提示：移到目标点后按").text_sm().truncate().muted();
-                ui.kbd(pick_hotkey.display_text());
-                ui.text("即可自动捕获坐标").text_sm().truncate().muted();
             });
         }
         Action::MouseWheel { delta, target } => {
@@ -249,7 +244,7 @@ fn show_coord_target(
                 .number_input(x, -16384..=16384)
                 .small()
                 .no_steppers()
-                .w(76)
+                .w(68)
                 .changed()
             {
                 changed = true;
@@ -259,21 +254,39 @@ fn show_coord_target(
                 .number_input(y, -16384..=16384)
                 .small()
                 .no_steppers()
-                .w(76)
+                .w(68)
                 .changed()
             {
                 changed = true;
             }
-            ui.kbd(pick_hotkey.display_text());
-            ui.text("取点").text_sm().truncate().muted();
+            if ui
+                .button(format!("取点 ({})", pick_hotkey.display_text()))
+                .icon(IconName::Locate)
+                .outline()
+                .small()
+                .tooltip(format!(
+                    "点击填入当前鼠标坐标；也可把鼠标移至目标点后直接按 {} 全局捕获",
+                    pick_hotkey.display_text()
+                ))
+                .clicked()
+            {
+                *x = live_cursor.0;
+                *y = live_cursor.1;
+                changed = true;
+            }
         });
     }
 
     changed
 }
 
-/// 绘制停止条件配置（分段选择 + 独立的上限数值行），杜绝窄面板横向溢出。
-pub fn show_stop_condition(ui: &mut Ui<'_>, stop: &mut StopCondition, count_label: &str) -> bool {
+/// 绘制停止条件配置（分段选择 + 按模式区分文案的上限数值行），杜绝窄面板横向溢出。
+pub fn show_stop_condition(
+    ui: &mut Ui<'_>,
+    stop: &mut StopCondition,
+    count_label: &str,
+    unit_label: &str,
+) -> bool {
     let mut changed = false;
     let mut kind = stop.kind();
 
@@ -308,7 +321,10 @@ pub fn show_stop_condition(ui: &mut Ui<'_>, stop: &mut StopCondition, count_labe
                 {
                     changed = true;
                 }
-                ui.text("次 / 轮后自动停止").text_sm().truncate().muted();
+                ui.text(format!("{unit_label}后自动停止"))
+                    .text_sm()
+                    .truncate()
+                    .muted();
             });
         }
         StopCondition::MaxDurationSecs(secs) => {
