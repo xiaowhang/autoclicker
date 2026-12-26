@@ -120,9 +120,9 @@ impl MacroStep {
     pub fn card_subtitle(&self) -> String {
         let action_desc = self.action.summary();
         let delay = if self.jitter_after_ms > 0 {
-            format!("后置 {}±{}ms", self.delay_after_ms, self.jitter_after_ms)
+            format!("{}±{}ms", self.delay_after_ms, self.jitter_after_ms)
         } else {
-            format!("后置 {}ms", self.delay_after_ms)
+            format!("{}ms", self.delay_after_ms)
         };
         format!("{action_desc} · {delay}")
     }

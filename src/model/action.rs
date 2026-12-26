@@ -202,12 +202,7 @@ impl Action {
                 button,
                 kind,
                 target,
-            } => format!(
-                "鼠标{}{} @ {}",
-                button.label(),
-                kind.label(),
-                target.summary()
-            ),
+            } => format!("{}{} @ {}", button.label(), kind.label(), target.summary()),
             Self::MouseMove { x, y } => format!("移动鼠标到 ({x}, {y})"),
             Self::MouseWheel { delta, target } => {
                 let dir = if *delta >= 0 { "向上" } else { "向下" };
