@@ -12,6 +12,7 @@ pub fn show_quick_panel(
     profile: &mut Profile,
     pick_hotkey: HotkeyBinding,
     live_cursor: (i32, i32),
+    capturing_key: &mut bool,
 ) -> bool {
     let mut changed = false;
 
@@ -41,6 +42,7 @@ pub fn show_quick_panel(
                             true,
                             pick_hotkey,
                             live_cursor,
+                            capturing_key,
                         );
                     });
 

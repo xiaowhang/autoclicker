@@ -8,6 +8,7 @@ use crate::ui::action_editor::{show_action_editor, show_stop_condition, stop_con
 const LABEL_W: f32 = 72.0;
 
 /// 宏序列编排主面板（左可拖拽步骤列表 + 右独立滚动编辑区与可折叠循环卡片），返回配置是否修改。
+#[allow(clippy::too_many_arguments)]
 pub fn show_macro_panel(
     ui: &mut Ui<'_>,
     profile: &mut Profile,
@@ -16,6 +17,7 @@ pub fn show_macro_panel(
     running_step: Option<usize>,
     pick_hotkey: HotkeyBinding,
     live_cursor: (i32, i32),
+    capturing_key: &mut bool,
 ) -> bool {
     let mut changed = false;
 
@@ -215,6 +217,9 @@ pub fn show_macro_panel(
                     if let Some(id) = clicked_id
                         && let Some(pos) = profile.macro_steps.iter().position(|s| s.id == id)
                     {
+                        if *selected_idx != pos {
+                            *capturing_key = false;
+                        }
                         *selected_idx = pos;
                     }
                     if let Some(id) = duplicate_id
@@ -294,6 +299,7 @@ pub fn show_macro_panel(
                                     false,
                                     pick_hotkey,
                                     live_cursor,
+                                    capturing_key,
                                 );
 
                                 ui.separator();

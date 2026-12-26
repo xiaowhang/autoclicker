@@ -8,22 +8,30 @@ use cpui::{App, AppControl, Appearance, FileDialog, IconName, Tone, Ui, Waker, W
 
 use crate::engine::runner::EngineHandle;
 use crate::model::action::{Action, CoordTarget};
+use crate::model::key::{HotkeyBinding, Modifiers, VirtualKey};
 use crate::model::profile::{AppConfig, AppMode, HotkeyConfig, Profile, ThemeChoice, TriggerMode};
 use crate::model::runtime::{SharedRuntime, UiEvent};
 use crate::storage::config::{
     default_config_path, export_profile, import_profiles, load_config, save_config,
 };
 use crate::ui::dialogs::{
-    DIALOG_DELETE_PROFILE, DIALOG_PROFILE_NAME, DIALOG_SETTINGS, ProfileNameMode,
-    SettingsDialogAction, show_profile_name_dialog, show_settings_dialog,
+    DIALOG_DELETE_PROFILE, DIALOG_PROFILE_NAME, DIALOG_SETTINGS, HotkeyCaptureSlot,
+    ProfileNameMode, SettingsDialogAction, show_profile_name_dialog, show_settings_dialog,
 };
 use crate::ui::macro_panel::show_macro_panel;
 use crate::ui::quick_panel::show_quick_panel;
 use crate::win32::elevation::{is_elevated, relaunch_as_admin};
 use crate::win32::hotkey::HotkeyHandle;
+use crate::win32::input::is_vk_pressed;
 
 const FILE_DIALOG_IMPORT: &str = "import_profile_json";
 const FILE_DIALOG_EXPORT: &str = "export_profile_json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyCaptureTarget {
+    ActionKey,
+    Hotkey(HotkeyCaptureSlot),
+}
 
 #[derive(Debug, Clone)]
 struct PendingToast {
@@ -50,9 +58,11 @@ pub struct AutoClickerApp {
     applied_topmost: Option<bool>,
     pending_toasts: Vec<PendingToast>,
 
-    // 弹窗草稿状态
+    // 弹窗与键盘录入状态
     hotkey_draft: HotkeyConfig,
     settings_open: bool,
+    key_capture: Option<KeyCaptureTarget>,
+    capture_initial_pressed: Vec<VirtualKey>,
     profile_dialog_mode: ProfileNameMode,
     profile_name_input: String,
 }
@@ -106,6 +116,8 @@ impl AutoClickerApp {
             applied_topmost: None,
             pending_toasts,
             settings_open: false,
+            key_capture: None,
+            capture_initial_pressed: Vec::new(),
             profile_dialog_mode: ProfileNameMode::Create,
             profile_name_input: String::new(),
         };
@@ -122,13 +134,32 @@ impl AutoClickerApp {
 
     fn sync_hotkey_thread(&self) {
         let trigger_mode = self.config.active_profile().trigger_mode;
+        let suspended = self.settings_open || self.key_capture.is_some();
         self.hotkey
-            .update(self.config.hotkeys, trigger_mode, self.settings_open);
+            .update(self.config.hotkeys, trigger_mode, suspended);
+    }
+
+    fn set_key_capture(&mut self, target: Option<KeyCaptureTarget>) {
+        if self.key_capture == target {
+            return;
+        }
+        self.key_capture = target;
+        self.capture_initial_pressed = if target.is_some() {
+            VirtualKey::STANDALONE_POLL_KEYS
+                .iter()
+                .copied()
+                .filter(|k| is_vk_pressed(k.vk_code()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.sync_hotkey_thread();
     }
 
     fn open_settings(&mut self, ui: &mut Ui<'_>) {
         self.hotkey_draft = self.config.hotkeys;
         self.settings_open = true;
+        self.set_key_capture(None);
         self.sync_hotkey_thread();
         ui.open_dialog(DIALOG_SETTINGS);
     }
@@ -151,6 +182,7 @@ impl AutoClickerApp {
         if self.runtime.is_running() {
             return;
         }
+        self.set_key_capture(None);
         let profile = self.config.active_profile().clone();
         self.engine.start(profile);
     }
@@ -195,6 +227,126 @@ impl AutoClickerApp {
                 format!("当前鼠标坐标: ({x}, {y})（当前动作不含坐标字段）"),
                 Tone::Neutral,
             );
+        }
+    }
+
+    /// 处理活跃的“键盘录入”监听，捕获键盘输入并写入目标动作或热键草稿。
+    fn process_key_capture(&mut self, ui: &mut Ui<'_>) {
+        let Some(target) = self.key_capture else {
+            return;
+        };
+
+        // 清除控件焦点，避免 Space / Enter / Tab 在录入期间误触界面按钮或跳转焦点。
+        ui.clear_focus();
+
+        // 1. 优先消费 CPUI 本帧捕获的按键事件（覆盖字母、数字、标点、功能键、方向键、控制键与修饰键组合）。
+        if let Some(shortcut) = ui.input().shortcuts.first().copied()
+            && let Some(vk) = VirtualKey::from_cpui_keycode(shortcut.key)
+        {
+            let win_held = is_vk_pressed(0x5B) || is_vk_pressed(0x5C);
+            let mods = Modifiers {
+                ctrl: shortcut.mods.ctrl,
+                shift: shortcut.mods.shift,
+                alt: shortcut.mods.alt,
+                win: win_held,
+            };
+
+            match target {
+                KeyCaptureTarget::ActionKey => {
+                    let applied = self.apply_captured_action_key(vk, mods);
+                    self.set_key_capture(None);
+                    if let Some(desc) = applied {
+                        self.dirty = true;
+                        self.push_toast(format!("已录入按键: {desc}"), Tone::Success);
+                    }
+                }
+                KeyCaptureTarget::Hotkey(slot) => {
+                    if vk == VirtualKey::Escape && mods == Modifiers::none() {
+                        self.set_key_capture(None);
+                        return;
+                    }
+                    if !vk.is_valid_hotkey() {
+                        self.push_toast(
+                            "该按键不支持设为全局热键，请选择字母、数字、标点或功能键",
+                            Tone::Warning,
+                        );
+                        return;
+                    }
+                    let binding = HotkeyBinding {
+                        modifiers: mods,
+                        key: vk,
+                    };
+                    match slot {
+                        HotkeyCaptureSlot::Toggle => self.hotkey_draft.toggle = binding,
+                        HotkeyCaptureSlot::PickCoord => self.hotkey_draft.pick_coord = binding,
+                    }
+                    self.set_key_capture(None);
+                    self.push_toast(
+                        format!("已录入热键: {}", binding.display_text()),
+                        Tone::Success,
+                    );
+                }
+            }
+            return;
+        }
+
+        // 2. 对于 KeyPress / KeyRelease 单键动作，额外轮询独立修饰键（Left Shift/Ctrl/Alt/CapsLock）与小键盘。
+        if target == KeyCaptureTarget::ActionKey && self.is_single_key_hold_action() {
+            self.capture_initial_pressed
+                .retain(|k| is_vk_pressed(k.vk_code()));
+
+            for &vk in VirtualKey::STANDALONE_POLL_KEYS {
+                if is_vk_pressed(vk.vk_code()) && !self.capture_initial_pressed.contains(&vk) {
+                    let applied = self.apply_captured_action_key(vk, Modifiers::none());
+                    self.set_key_capture(None);
+                    if let Some(desc) = applied {
+                        self.dirty = true;
+                        self.push_toast(format!("已录入按键: {desc}"), Tone::Success);
+                    }
+                    return;
+                }
+            }
+            ui.request_repaint_after(Duration::from_millis(30));
+        }
+    }
+
+    fn is_single_key_hold_action(&self) -> bool {
+        let profile = self.config.active_profile();
+        let action = match profile.mode {
+            AppMode::Quick => Some(&profile.quick.action),
+            AppMode::Macro => profile
+                .macro_steps
+                .get(self.selected_step_idx)
+                .map(|s| &s.action),
+        };
+        matches!(
+            action,
+            Some(Action::KeyPress { .. } | Action::KeyRelease { .. })
+        )
+    }
+
+    fn apply_captured_action_key(&mut self, vk: VirtualKey, mods: Modifiers) -> Option<String> {
+        let selected_idx = self.selected_step_idx;
+        let profile = self.config.active_profile_mut();
+        let action = match profile.mode {
+            AppMode::Quick => Some(&mut profile.quick.action),
+            AppMode::Macro => profile
+                .macro_steps
+                .get_mut(selected_idx)
+                .map(|s| &mut s.action),
+        }?;
+
+        match action {
+            Action::KeyTap { key, modifiers } => {
+                *key = vk;
+                *modifiers = mods;
+                Some(format!("{}{}", mods.format_prefix(), vk.short_label()))
+            }
+            Action::KeyPress { key } | Action::KeyRelease { key } => {
+                *key = vk;
+                Some(vk.short_label().to_owned())
+            }
+            _ => None,
         }
     }
 
@@ -281,6 +433,7 @@ impl App for AutoClickerApp {
         }
 
         self.drain_events();
+        self.process_key_capture(ui);
         self.handle_file_dialogs(ui);
 
         // 同步主题与窗口置顶
@@ -328,6 +481,7 @@ impl App for AutoClickerApp {
 
             // 2. 主内容区（运行期间锁定编辑以防配置漂移）
             let mut config_changed = false;
+            let mut action_capturing = self.key_capture == Some(KeyCaptureTarget::ActionKey);
             ui.column()
                 .fill()
                 .min_w(0)
@@ -337,8 +491,13 @@ impl App for AutoClickerApp {
                     match active_mode {
                         AppMode::Quick => {
                             let profile = self.config.active_profile_mut();
-                            config_changed |=
-                                show_quick_panel(ui, profile, pick_hotkey, live_cursor);
+                            config_changed |= show_quick_panel(
+                                ui,
+                                profile,
+                                pick_hotkey,
+                                live_cursor,
+                                &mut action_capturing,
+                            );
                         }
                         AppMode::Macro => {
                             let profile = self.config.active_profile_mut();
@@ -350,10 +509,16 @@ impl App for AutoClickerApp {
                                 running_step,
                                 pick_hotkey,
                                 live_cursor,
+                                &mut action_capturing,
                             );
                         }
                     }
                 });
+            if action_capturing && self.key_capture != Some(KeyCaptureTarget::ActionKey) {
+                self.set_key_capture(Some(KeyCaptureTarget::ActionKey));
+            } else if !action_capturing && self.key_capture == Some(KeyCaptureTarget::ActionKey) {
+                self.set_key_capture(None);
+            }
             if config_changed {
                 self.dirty = true;
             }
@@ -409,6 +574,7 @@ impl AutoClickerApp {
                 });
                 if mode_changed {
                     self.config.active_profile_mut().mode = mode;
+                    self.set_key_capture(None);
                     self.dirty = true;
                 }
 
@@ -425,6 +591,7 @@ impl AutoClickerApp {
                 {
                     self.config.active_profile_id = active_id;
                     self.selected_step_idx = 0;
+                    self.set_key_capture(None);
                     self.sync_hotkey_thread();
                 }
 
@@ -772,21 +939,36 @@ impl AutoClickerApp {
     fn show_dialogs(&mut self, ui: &mut Ui<'_>) {
         // 1. 聚合设置弹窗（主题 + 热键 + 权限）
         let mut theme_changed = false;
+        let mut hotkey_slot = match self.key_capture {
+            Some(KeyCaptureTarget::Hotkey(slot)) => Some(slot),
+            _ => None,
+        };
         let action = show_settings_dialog(
             ui,
             &mut self.config.theme,
             &mut theme_changed,
             &mut self.hotkey_draft,
+            &mut hotkey_slot,
             self.is_elevated,
         );
         if theme_changed {
             self.dirty = true;
+        }
+        match hotkey_slot {
+            Some(slot) if self.key_capture != Some(KeyCaptureTarget::Hotkey(slot)) => {
+                self.set_key_capture(Some(KeyCaptureTarget::Hotkey(slot)));
+            }
+            None if matches!(self.key_capture, Some(KeyCaptureTarget::Hotkey(_))) => {
+                self.set_key_capture(None);
+            }
+            _ => {}
         }
         match action {
             SettingsDialogAction::None => {}
             SettingsDialogAction::SaveHotkeys(new_hk) => {
                 self.config.hotkeys = new_hk;
                 self.settings_open = false;
+                self.set_key_capture(None);
                 self.dirty = true;
                 self.sync_hotkey_thread();
                 self.persist_config(false);
@@ -795,11 +977,13 @@ impl AutoClickerApp {
             SettingsDialogAction::Closed => {
                 if self.settings_open {
                     self.settings_open = false;
+                    self.set_key_capture(None);
                     self.sync_hotkey_thread();
                 }
             }
             SettingsDialogAction::RelaunchAdmin => {
                 self.settings_open = false;
+                self.set_key_capture(None);
                 ui.close_dialog(DIALOG_SETTINGS);
                 self.trigger_admin_relaunch(ui);
             }
@@ -956,6 +1140,8 @@ mod visual_verify {
             applied_topmost: Some(false),
             pending_toasts: Vec::new(),
             settings_open: open_settings_on_start,
+            key_capture: None,
+            capture_initial_pressed: Vec::new(),
             profile_dialog_mode: ProfileNameMode::Create,
             profile_name_input: String::new(),
         }
@@ -1158,7 +1344,7 @@ mod visual_verify {
             false,
         );
 
-        // 6. 深色 · 设置弹窗
+        // 6. 深色 · 设置弹窗（含热键录入按钮）
         let c6 = AppConfig {
             theme: ThemeChoice::Dark,
             ..Default::default()
@@ -1170,6 +1356,31 @@ mod visual_verify {
             660.0,
             make_preview_app(c6, false, false, true),
             true,
+        );
+
+        // 7. 深色 · 键盘按键录入态（快速连点 KeyTap）
+        let mut c7 = AppConfig {
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        c7.active_profile_mut().quick.action = Action::KeyTap {
+            key: VirtualKey::C,
+            modifiers: Modifiers {
+                ctrl: true,
+                shift: false,
+                alt: false,
+                win: false,
+            },
+        };
+        let mut app7 = make_preview_app(c7, false, true, false);
+        app7.key_capture = Some(KeyCaptureTarget::ActionKey);
+        render_case(
+            &out_dir,
+            "07_key_capture_dark_960x660",
+            960.0,
+            660.0,
+            app7,
+            false,
         );
     }
 }

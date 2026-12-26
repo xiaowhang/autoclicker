@@ -13,6 +13,12 @@ pub enum ProfileNameMode {
     Rename,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeyCaptureSlot {
+    Toggle,
+    PickCoord,
+}
+
 /// 全局设置弹窗（外观主题 + 全局热键 + 权限）的返回动作。
 pub enum SettingsDialogAction {
     None,
@@ -27,6 +33,7 @@ pub fn show_settings_dialog(
     theme: &mut ThemeChoice,
     theme_changed: &mut bool,
     draft: &mut HotkeyConfig,
+    capturing_slot: &mut Option<HotkeyCaptureSlot>,
     is_elevated: bool,
 ) -> SettingsDialogAction {
     let mut action = SettingsDialogAction::None;
@@ -62,12 +69,31 @@ pub fn show_settings_dialog(
                     .bg_muted()
                     .rounded_md()
                     .children(|ui| {
-                        ui.row().w_fill().items_center().children(|ui| {
+                        let recording = *capturing_slot == Some(HotkeyCaptureSlot::Toggle);
+                        ui.row().w_fill().gap(8).items_center().children(|ui| {
                             ui.text("启停 / 按住触发热键").font_medium();
                             ui.spacer();
                             ui.kbd(draft.toggle.display_text());
+                            let btn = ui
+                                .button(if recording { "请按键…" } else { "录入" })
+                                .icon(IconName::Keyboard)
+                                .small();
+                            let clicked = if recording {
+                                btn.primary().tooltip("再次点击或按 Esc 取消录入").clicked()
+                            } else {
+                                btn.outline()
+                                    .tooltip("点击后直接按下目标热键或组合键")
+                                    .clicked()
+                            };
+                            if clicked {
+                                *capturing_slot = if recording {
+                                    None
+                                } else {
+                                    Some(HotkeyCaptureSlot::Toggle)
+                                };
+                            }
                         });
-                        show_hotkey_row(ui, &mut draft.toggle);
+                        show_hotkey_row(ui, &mut draft.toggle, recording);
                     });
 
                 ui.column()
@@ -77,13 +103,42 @@ pub fn show_settings_dialog(
                     .bg_muted()
                     .rounded_md()
                     .children(|ui| {
-                        ui.row().w_fill().items_center().children(|ui| {
+                        let recording = *capturing_slot == Some(HotkeyCaptureSlot::PickCoord);
+                        ui.row().w_fill().gap(8).items_center().children(|ui| {
                             ui.text("全局屏幕坐标取点热键").font_medium();
                             ui.spacer();
                             ui.kbd(draft.pick_coord.display_text());
+                            let btn = ui
+                                .button(if recording { "请按键…" } else { "录入" })
+                                .icon(IconName::Keyboard)
+                                .small();
+                            let clicked = if recording {
+                                btn.primary().tooltip("再次点击或按 Esc 取消录入").clicked()
+                            } else {
+                                btn.outline()
+                                    .tooltip("点击后直接按下目标热键或组合键")
+                                    .clicked()
+                            };
+                            if clicked {
+                                *capturing_slot = if recording {
+                                    None
+                                } else {
+                                    Some(HotkeyCaptureSlot::PickCoord)
+                                };
+                            }
                         });
-                        show_hotkey_row(ui, &mut draft.pick_coord);
+                        show_hotkey_row(ui, &mut draft.pick_coord, recording);
                     });
+
+                if capturing_slot.is_some() {
+                    ui.row().w_fill().gap(8).items_center().children(|ui| {
+                        ui.badge("等待热键输入").primary();
+                        ui.text("请直接按下目标按键或组合键（按 Esc 取消）")
+                            .text_sm()
+                            .truncate()
+                            .muted();
+                    });
+                }
 
                 let conflict = draft.toggle == draft.pick_coord;
                 if conflict {
@@ -137,17 +192,22 @@ pub fn show_settings_dialog(
     action
 }
 
-fn show_hotkey_row(ui: &mut Ui<'_>, binding: &mut HotkeyBinding) {
-    ui.row().w_fill().gap(10).items_center().children(|ui| {
-        ui.checkbox(&mut binding.modifiers.ctrl, "Ctrl");
-        ui.checkbox(&mut binding.modifiers.shift, "Shift");
-        ui.checkbox(&mut binding.modifiers.alt, "Alt");
-        ui.checkbox(&mut binding.modifiers.win, "Win");
-        ui.spacer();
-        ui.select(&mut binding.key, VirtualKey::HOTKEY_OPTIONS)
-            .small()
-            .w(110);
-    });
+fn show_hotkey_row(ui: &mut Ui<'_>, binding: &mut HotkeyBinding, disabled: bool) {
+    ui.row()
+        .w_fill()
+        .gap(10)
+        .items_center()
+        .disabled(disabled)
+        .children(|ui| {
+            ui.checkbox(&mut binding.modifiers.ctrl, "Ctrl");
+            ui.checkbox(&mut binding.modifiers.shift, "Shift");
+            ui.checkbox(&mut binding.modifiers.alt, "Alt");
+            ui.checkbox(&mut binding.modifiers.win, "Win");
+            ui.spacer();
+            ui.select(&mut binding.key, VirtualKey::HOTKEY_OPTIONS)
+                .small()
+                .w(110);
+        });
 }
 
 /// 渲染新建/重命名预设弹窗，提交时返回去除空白后的新名称。

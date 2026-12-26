@@ -1,8 +1,9 @@
 use std::fmt;
 
+use cpui::{Key, KeyCode};
 use serde::{Deserialize, Serialize};
 
-/// Windows 虚拟键码封装，覆盖常用字母、数字、功能键、方向键与控制键。
+/// Windows 虚拟键码封装，覆盖字母、数字、标点、功能键、方向键、控制键与小键盘。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VirtualKey {
     // 字母键 A-Z
@@ -43,6 +44,18 @@ pub enum VirtualKey {
     Digit7,
     Digit8,
     Digit9,
+    // 常用标点符号键（美式布局 OEM 虚拟键码）
+    Backquote,
+    Minus,
+    Equal,
+    BracketLeft,
+    BracketRight,
+    Backslash,
+    Semicolon,
+    Quote,
+    Comma,
+    Period,
+    Slash,
     // 功能键 F1-F12
     F1,
     F2,
@@ -135,6 +148,17 @@ impl VirtualKey {
             Self::Digit7 => 0x37,
             Self::Digit8 => 0x38,
             Self::Digit9 => 0x39,
+            Self::Backquote => 0xC0,
+            Self::Minus => 0xBD,
+            Self::Equal => 0xBB,
+            Self::BracketLeft => 0xDB,
+            Self::BracketRight => 0xDD,
+            Self::Backslash => 0xDC,
+            Self::Semicolon => 0xBA,
+            Self::Quote => 0xDE,
+            Self::Comma => 0xBC,
+            Self::Period => 0xBE,
+            Self::Slash => 0xBF,
             Self::F1 => 0x70,
             Self::F2 => 0x71,
             Self::F3 => 0x72,
@@ -182,6 +206,119 @@ impl VirtualKey {
             Self::Num9 => 0x69,
         }
     }
+
+    /// 将 CPUI 键盘事件中的 [`KeyCode`] 转换为对应的 [`VirtualKey`]。
+    pub fn from_cpui_keycode(code: KeyCode) -> Option<Self> {
+        match code {
+            KeyCode::Named(key) => match key {
+                Key::F1 => Some(Self::F1),
+                Key::F2 => Some(Self::F2),
+                Key::F3 => Some(Self::F3),
+                Key::F4 => Some(Self::F4),
+                Key::F5 => Some(Self::F5),
+                Key::F6 => Some(Self::F6),
+                Key::F7 => Some(Self::F7),
+                Key::F8 => Some(Self::F8),
+                Key::F9 => Some(Self::F9),
+                Key::F10 => Some(Self::F10),
+                Key::F11 => Some(Self::F11),
+                Key::F12 => Some(Self::F12),
+                Key::Space => Some(Self::Space),
+                Key::Enter => Some(Self::Enter),
+                Key::Tab => Some(Self::Tab),
+                Key::Backspace => Some(Self::Backspace),
+                Key::Escape => Some(Self::Escape),
+                Key::Insert => Some(Self::Insert),
+                Key::Delete => Some(Self::Delete),
+                Key::Home => Some(Self::Home),
+                Key::End => Some(Self::End),
+                Key::PageUp => Some(Self::PageUp),
+                Key::PageDown => Some(Self::PageDown),
+                Key::Up => Some(Self::Up),
+                Key::Down => Some(Self::Down),
+                Key::Left => Some(Self::Left),
+                Key::Right => Some(Self::Right),
+                _ => None,
+            },
+            KeyCode::Char(c) => match c.to_ascii_lowercase() {
+                'a' => Some(Self::A),
+                'b' => Some(Self::B),
+                'c' => Some(Self::C),
+                'd' => Some(Self::D),
+                'e' => Some(Self::E),
+                'f' => Some(Self::F),
+                'g' => Some(Self::G),
+                'h' => Some(Self::H),
+                'i' => Some(Self::I),
+                'j' => Some(Self::J),
+                'k' => Some(Self::K),
+                'l' => Some(Self::L),
+                'm' => Some(Self::M),
+                'n' => Some(Self::N),
+                'o' => Some(Self::O),
+                'p' => Some(Self::P),
+                'q' => Some(Self::Q),
+                'r' => Some(Self::R),
+                's' => Some(Self::S),
+                't' => Some(Self::T),
+                'u' => Some(Self::U),
+                'v' => Some(Self::V),
+                'w' => Some(Self::W),
+                'x' => Some(Self::X),
+                'y' => Some(Self::Y),
+                'z' => Some(Self::Z),
+                '0' | ')' => Some(Self::Digit0),
+                '1' | '!' => Some(Self::Digit1),
+                '2' | '@' => Some(Self::Digit2),
+                '3' | '#' => Some(Self::Digit3),
+                '4' | '$' => Some(Self::Digit4),
+                '5' | '%' => Some(Self::Digit5),
+                '6' | '^' => Some(Self::Digit6),
+                '7' | '&' => Some(Self::Digit7),
+                '8' | '*' => Some(Self::Digit8),
+                '9' | '(' => Some(Self::Digit9),
+                '`' | '~' => Some(Self::Backquote),
+                '-' | '_' => Some(Self::Minus),
+                '=' | '+' => Some(Self::Equal),
+                '[' | '{' => Some(Self::BracketLeft),
+                ']' | '}' => Some(Self::BracketRight),
+                '\\' | '|' => Some(Self::Backslash),
+                ';' | ':' => Some(Self::Semicolon),
+                '\'' | '"' => Some(Self::Quote),
+                ',' | '<' => Some(Self::Comma),
+                '.' | '>' => Some(Self::Period),
+                '/' | '?' => Some(Self::Slash),
+                ' ' => Some(Self::Space),
+                _ => None,
+            },
+        }
+    }
+
+    /// 是否适合作为全局热键主键（下拉候选表中存在，且排除单独修饰键与 Esc）。
+    pub fn is_valid_hotkey(self) -> bool {
+        Self::HOTKEY_OPTIONS.iter().any(|(k, _)| *k == self)
+    }
+
+    /// 单独按键录入（如 KeyPress/KeyRelease）时，需要补充轮询的修饰键与特殊键集合。
+    pub const STANDALONE_POLL_KEYS: &'static [VirtualKey] = &[
+        Self::LShift,
+        Self::RShift,
+        Self::LCtrl,
+        Self::RCtrl,
+        Self::LAlt,
+        Self::RAlt,
+        Self::CapsLock,
+        Self::Num0,
+        Self::Num1,
+        Self::Num2,
+        Self::Num3,
+        Self::Num4,
+        Self::Num5,
+        Self::Num6,
+        Self::Num7,
+        Self::Num8,
+        Self::Num9,
+    ];
 
     /// 是否属于 Windows 扩展键（需要附带 `KEYEVENTF_EXTENDEDKEY` 标志以兼容游戏和低层输入）。
     pub const fn is_extended(self) -> bool {
@@ -242,6 +379,17 @@ impl VirtualKey {
             Self::Digit7 => "7",
             Self::Digit8 => "8",
             Self::Digit9 => "9",
+            Self::Backquote => "` (~)",
+            Self::Minus => "- (_)",
+            Self::Equal => "= (+)",
+            Self::BracketLeft => "[ ({)",
+            Self::BracketRight => "] (})",
+            Self::Backslash => "\\ (|)",
+            Self::Semicolon => "; (:)",
+            Self::Quote => "' (\")",
+            Self::Comma => ", (<)",
+            Self::Period => ". (>)",
+            Self::Slash => "/ (?)",
             Self::F1 => "F1",
             Self::F2 => "F2",
             Self::F3 => "F3",
@@ -299,6 +447,17 @@ impl VirtualKey {
             Self::Down => "Down",
             Self::Left => "Left",
             Self::Right => "Right",
+            Self::Backquote => "`",
+            Self::Minus => "-",
+            Self::Equal => "=",
+            Self::BracketLeft => "[",
+            Self::BracketRight => "]",
+            Self::Backslash => "\\",
+            Self::Semicolon => ";",
+            Self::Quote => "'",
+            Self::Comma => ",",
+            Self::Period => ".",
+            Self::Slash => "/",
             _ => self.label(),
         }
     }
@@ -346,6 +505,17 @@ impl VirtualKey {
         (Self::Digit7, "7"),
         (Self::Digit8, "8"),
         (Self::Digit9, "9"),
+        (Self::Backquote, "` (~)"),
+        (Self::Minus, "- (_)"),
+        (Self::Equal, "= (+)"),
+        (Self::BracketLeft, "[ ({)"),
+        (Self::BracketRight, "] (})"),
+        (Self::Backslash, "\\ (|)"),
+        (Self::Semicolon, "; (:)"),
+        (Self::Quote, "' (\")"),
+        (Self::Comma, ", (<)"),
+        (Self::Period, ". (>)"),
+        (Self::Slash, "/ (?)"),
         (Self::F1, "F1"),
         (Self::F2, "F2"),
         (Self::F3, "F3"),
@@ -388,7 +558,7 @@ impl VirtualKey {
         (Self::Num9, "Num 9"),
     ];
 
-    /// 供全局热键设置使用的安全候选按键列表（排除单独修饰键以免热键冲突）。
+    /// 供全局热键设置使用的安全候选按键列表（排除单独修饰键与 Esc）。
     pub const HOTKEY_OPTIONS: &'static [(VirtualKey, &'static str)] = &[
         (Self::F1, "F1"),
         (Self::F2, "F2"),
@@ -403,6 +573,7 @@ impl VirtualKey {
         (Self::F11, "F11"),
         (Self::F12, "F12"),
         (Self::Insert, "Insert"),
+        (Self::Delete, "Delete"),
         (Self::Home, "Home"),
         (Self::End, "End"),
         (Self::PageUp, "PageUp"),
@@ -415,13 +586,45 @@ impl VirtualKey {
         (Self::F, "F"),
         (Self::G, "G"),
         (Self::H, "H"),
+        (Self::I, "I"),
+        (Self::J, "J"),
+        (Self::K, "K"),
+        (Self::L, "L"),
+        (Self::M, "M"),
+        (Self::N, "N"),
+        (Self::O, "O"),
+        (Self::P, "P"),
         (Self::Q, "Q"),
         (Self::R, "R"),
         (Self::S, "S"),
         (Self::T, "T"),
+        (Self::U, "U"),
+        (Self::V, "V"),
         (Self::W, "W"),
         (Self::X, "X"),
+        (Self::Y, "Y"),
         (Self::Z, "Z"),
+        (Self::Digit0, "0"),
+        (Self::Digit1, "1"),
+        (Self::Digit2, "2"),
+        (Self::Digit3, "3"),
+        (Self::Digit4, "4"),
+        (Self::Digit5, "5"),
+        (Self::Digit6, "6"),
+        (Self::Digit7, "7"),
+        (Self::Digit8, "8"),
+        (Self::Digit9, "9"),
+        (Self::Backquote, "`"),
+        (Self::Minus, "-"),
+        (Self::Equal, "="),
+        (Self::BracketLeft, "["),
+        (Self::BracketRight, "]"),
+        (Self::Backslash, "\\"),
+        (Self::Semicolon, ";"),
+        (Self::Quote, "'"),
+        (Self::Comma, ","),
+        (Self::Period, "."),
+        (Self::Slash, "/"),
         (Self::Num0, "Num 0"),
         (Self::Num1, "Num 1"),
         (Self::Num2, "Num 2"),
@@ -527,5 +730,47 @@ impl HotkeyBinding {
 impl fmt::Display for HotkeyBinding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.display_text())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_cpui_keycodes_including_shifted_symbols_and_named_keys() {
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Char('A')),
+            Some(VirtualKey::A)
+        );
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Char('!')),
+            Some(VirtualKey::Digit1)
+        );
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Char('~')),
+            Some(VirtualKey::Backquote)
+        );
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Named(Key::F6)),
+            Some(VirtualKey::F6)
+        );
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Named(Key::Space)),
+            Some(VirtualKey::Space)
+        );
+        assert_eq!(
+            VirtualKey::from_cpui_keycode(KeyCode::Named(Key::Up)),
+            Some(VirtualKey::Up)
+        );
+    }
+
+    #[test]
+    fn hotkey_validity_rejects_escape_and_modifiers() {
+        assert!(VirtualKey::F6.is_valid_hotkey());
+        assert!(VirtualKey::A.is_valid_hotkey());
+        assert!(VirtualKey::Backquote.is_valid_hotkey());
+        assert!(!VirtualKey::Escape.is_valid_hotkey());
+        assert!(!VirtualKey::LCtrl.is_valid_hotkey());
     }
 }

@@ -1,4 +1,4 @@
-use cpui::Ui;
+use cpui::{IconName, Ui};
 
 use crate::model::action::{Action, ActionKind, CoordTarget, MouseActionKind, MouseButton};
 use crate::model::key::{HotkeyBinding, VirtualKey};
@@ -14,6 +14,7 @@ pub fn show_action_editor(
     quick_mode: bool,
     pick_hotkey: HotkeyBinding,
     live_cursor: (i32, i32),
+    capturing_key: &mut bool,
 ) -> bool {
     let mut changed = false;
 
@@ -28,6 +29,7 @@ pub fn show_action_editor(
         ui.text("动作类型").w(LABEL_W).truncate().muted();
         if ui.select(&mut kind, kind_options).small().w(200).changed() {
             *action = Action::default_for_kind(kind);
+            *capturing_key = false;
             changed = true;
         }
     });
@@ -97,51 +99,100 @@ pub fn show_action_editor(
             changed |= show_coord_target(ui, target, pick_hotkey, live_cursor);
         }
         Action::KeyTap { key, modifiers } => {
-            ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text("目标按键").w(LABEL_W).truncate().muted();
                 if ui
                     .select(key, VirtualKey::ALL_OPTIONS)
                     .small()
-                    .w(180)
+                    .w(165)
+                    .disabled(*capturing_key)
                     .changed()
                 {
                     changed = true;
                 }
+                show_key_capture_button(
+                    ui,
+                    capturing_key,
+                    "点击后直接按下键盘按键即可录入（支持单键与组合键）",
+                );
             });
+            if *capturing_key {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text("").w(LABEL_W);
+                    ui.badge("等待按键输入").primary();
+                    ui.text("请直接按下目标键或组合键（如 Space、Ctrl+C）")
+                        .text_sm()
+                        .truncate()
+                        .muted();
+                });
+            }
             ui.row().w_fill().gap(12).items_center().children(|ui| {
                 ui.text("组合修饰").w(LABEL_W).truncate().muted();
-                if ui.checkbox(&mut modifiers.ctrl, "Ctrl").changed() {
+                if ui
+                    .checkbox(&mut modifiers.ctrl, "Ctrl")
+                    .disabled(*capturing_key)
+                    .changed()
+                {
                     changed = true;
                 }
-                if ui.checkbox(&mut modifiers.shift, "Shift").changed() {
+                if ui
+                    .checkbox(&mut modifiers.shift, "Shift")
+                    .disabled(*capturing_key)
+                    .changed()
+                {
                     changed = true;
                 }
-                if ui.checkbox(&mut modifiers.alt, "Alt").changed() {
+                if ui
+                    .checkbox(&mut modifiers.alt, "Alt")
+                    .disabled(*capturing_key)
+                    .changed()
+                {
                     changed = true;
                 }
-                if ui.checkbox(&mut modifiers.win, "Win").changed() {
+                if ui
+                    .checkbox(&mut modifiers.win, "Win")
+                    .disabled(*capturing_key)
+                    .changed()
+                {
                     changed = true;
                 }
             });
         }
         Action::KeyPress { key } | Action::KeyRelease { key } => {
-            ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text("目标按键").w(LABEL_W).truncate().muted();
                 if ui
                     .select(key, VirtualKey::ALL_OPTIONS)
                     .small()
-                    .w(180)
+                    .w(165)
+                    .disabled(*capturing_key)
                     .changed()
                 {
                     changed = true;
                 }
+                show_key_capture_button(
+                    ui,
+                    capturing_key,
+                    "点击后直接按下键盘上的任意单个按键即可录入",
+                );
             });
-            ui.row().w_fill().gap(10).items_center().children(|ui| {
-                ui.text("").w(LABEL_W);
-                ui.text("停止运行时将自动释放所有尚未抬起的键位")
-                    .text_sm()
-                    .muted();
-            });
+            if *capturing_key {
+                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                    ui.text("").w(LABEL_W);
+                    ui.badge("等待按键输入").primary();
+                    ui.text("请按下任意单键（支持 Shift / Ctrl / Alt / 小键盘）")
+                        .text_sm()
+                        .truncate()
+                        .muted();
+                });
+            } else {
+                ui.row().w_fill().gap(10).items_center().children(|ui| {
+                    ui.text("").w(LABEL_W);
+                    ui.text("停止运行时将自动释放所有尚未抬起的键位")
+                        .text_sm()
+                        .muted();
+                });
+            }
         }
         Action::TypeText { text } => {
             ui.row()
@@ -193,6 +244,25 @@ pub fn show_action_editor(
     }
 
     changed
+}
+
+fn show_key_capture_button(ui: &mut Ui<'_>, capturing: &mut bool, idle_tooltip: &str) {
+    let label = if *capturing {
+        "请按键… (取消)"
+    } else {
+        "键盘录入"
+    };
+    let btn = ui.button(label).icon(IconName::Keyboard).small();
+    let clicked = if *capturing {
+        btn.primary()
+            .tooltip("请直接按下目标按键；再次点击取消录入")
+            .clicked()
+    } else {
+        btn.outline().tooltip(idle_tooltip).clicked()
+    };
+    if clicked {
+        *capturing = !*capturing;
+    }
 }
 
 fn show_coord_target(
