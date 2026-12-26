@@ -321,7 +321,7 @@ impl App for AutoClickerApp {
 
             // 可选警告条（热键冲突时显示）
             if let Some(warning) = self.hotkey_warning.clone() {
-                ui.row().w_fill().px(14).pt(10).children(|ui| {
+                ui.row().w_fill().px(16).pt(10).children(|ui| {
                     ui.alert(warning).warning();
                 });
             }
@@ -393,7 +393,7 @@ impl AutoClickerApp {
 
         ui.row()
             .w_fill()
-            .px(14)
+            .px(16)
             .py(10)
             .gap(10)
             .items_center()
@@ -629,6 +629,16 @@ impl AutoClickerApp {
 
                 ui.spacer();
 
+                let can_start = match self.config.active_profile().mode {
+                    AppMode::Quick => true,
+                    AppMode::Macro => self
+                        .config
+                        .active_profile()
+                        .macro_steps
+                        .iter()
+                        .any(|s| s.enabled),
+                };
+
                 if running {
                     if ui
                         .button(format!("停止运行 ({})", toggle_hotkey.display_text()))
@@ -639,14 +649,23 @@ impl AutoClickerApp {
                     {
                         self.stop_running("手动点击停止");
                     }
-                } else if ui
-                    .button(format!("开始运行 ({})", toggle_hotkey.display_text()))
-                    .icon(IconName::Play)
-                    .primary()
-                    .large()
-                    .clicked()
-                {
-                    self.start_running();
+                } else {
+                    let start_btn = ui
+                        .button(format!("开始运行 ({})", toggle_hotkey.display_text()))
+                        .icon(IconName::Play)
+                        .primary()
+                        .large()
+                        .disabled(!can_start);
+                    let clicked = if !can_start {
+                        start_btn
+                            .tooltip("当前宏序列没有已启用的步骤，请先新增或启用步骤")
+                            .clicked()
+                    } else {
+                        start_btn.clicked()
+                    };
+                    if clicked {
+                        self.start_running();
+                    }
                 }
             });
 
@@ -665,7 +684,7 @@ impl AutoClickerApp {
 
         ui.row()
             .w_fill()
-            .px(14)
+            .px(16)
             .py(8)
             .gap(12)
             .items_center()
