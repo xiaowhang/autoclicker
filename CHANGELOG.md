@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 实现多预设方案管理、原子写入配置持久化（`%APPDATA%\autoclicker\config.json`）与原生文件对话框 JSON 导入导出。
 - 基于 CPUI 框架实现四段式原生桌面界面，支持深浅色/跟随系统主题切换、窗口置顶、热键设置弹窗、实时状态栏及普通权限一键管理员重启。
 - 新增键盘直接录入功能：快速连点、宏步骤的键盘动作以及设置弹窗中的全局热键均支持点击「键盘录入 / 录入」后直接按键盘捕获单键与组合键（录入期间自动暂停全局热键防止误触发），并补全常用标点符号键位映射。
-- 新增符合 Windows 桌面规范的多分辨率应用图标（`assets/autoclicker.ico`，含 16/24/32/48/64/256px）并通过 `build.rs` + `winresource` 嵌入 PE 资源段与文件版本元数据，解决资源管理器中 `autoclicker.exe` 无图标问题。
+- 新增符合 Windows 桌面规范的多分辨率应用图标（`assets/autoclicker.ico`，含 16/24/32/48/64/256px）、标准应用清单（`assets/autoclicker.manifest`，声明 `asInvoker`、`PerMonitorV2` DPI 与 UTF-8 代码页）及 MIT `LICENSE`，并将 Windows PE 版本与版权元数据统一收口至 `Cargo.toml`。
 
 ### Changed
 

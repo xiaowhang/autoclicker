@@ -1,16 +1,16 @@
 fn main() {
-    println!("cargo:rerun-if-changed=assets/autoclicker.ico");
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=Cargo.toml");
+    println!("cargo::rerun-if-changed=assets/autoclicker.ico");
+    println!("cargo::rerun-if-changed=assets/autoclicker.manifest");
 
-    #[cfg(target_os = "windows")]
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/autoclicker.ico");
-        res.set("ProductName", "AutoClicker");
-        res.set("FileDescription", "AutoClicker 鼠标键盘自动点击器");
-        res.set("InternalName", "autoclicker");
-        res.set("OriginalFilename", "autoclicker.exe");
+        res.set_manifest_file("assets/autoclicker.manifest");
+        res.set_language(0x0804); // 简体中文 (zh-CN)
         if let Err(err) = res.compile() {
-            panic!("failed to compile Windows icon resource: {err}");
+            panic!("failed to compile Windows resources: {err}");
         }
     }
 }
