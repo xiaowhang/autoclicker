@@ -1,0 +1,7 @@
+pub mod action_editor;
+pub mod app;
+pub mod dialogs;
+pub mod macro_panel;
+pub mod quick_panel;
+
+pub use app::AutoClickerApp;
