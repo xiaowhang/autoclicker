@@ -663,6 +663,22 @@ impl Modifiers {
         }
     }
 
+    /// 清除与主键自身冲突的修饰键（例如主键已是 `LCtrl`/`RCtrl` 时不再同时附加 `Ctrl`）。
+    pub fn sanitize_for_key(&mut self, key: VirtualKey) {
+        match key {
+            VirtualKey::LCtrl | VirtualKey::RCtrl => self.ctrl = false,
+            VirtualKey::LShift | VirtualKey::RShift => self.shift = false,
+            VirtualKey::LAlt | VirtualKey::RAlt => self.alt = false,
+            VirtualKey::LWin => self.win = false,
+            _ => {}
+        }
+    }
+
+    pub fn sanitized_for_key(mut self, key: VirtualKey) -> Self {
+        self.sanitize_for_key(key);
+        self
+    }
+
     /// 转换为按压顺序的修饰键列表。
     pub fn to_keys(self) -> Vec<VirtualKey> {
         let mut keys = Vec::with_capacity(4);
@@ -772,5 +788,20 @@ mod tests {
         assert!(VirtualKey::Backquote.is_valid_hotkey());
         assert!(!VirtualKey::Escape.is_valid_hotkey());
         assert!(!VirtualKey::LCtrl.is_valid_hotkey());
+    }
+
+    #[test]
+    fn sanitize_modifiers_strips_self_conflicting_modifier() {
+        let mods = Modifiers {
+            ctrl: true,
+            shift: true,
+            alt: true,
+            win: true,
+        };
+        assert!(!mods.sanitized_for_key(VirtualKey::LCtrl).ctrl);
+        assert!(mods.sanitized_for_key(VirtualKey::LCtrl).shift);
+        assert!(!mods.sanitized_for_key(VirtualKey::RShift).shift);
+        assert!(!mods.sanitized_for_key(VirtualKey::LAlt).alt);
+        assert!(!mods.sanitized_for_key(VirtualKey::LWin).win);
     }
 }

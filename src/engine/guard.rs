@@ -61,7 +61,7 @@ impl<'a, B: InputBackend + ?Sized> HeldInputGuard<'a, B> {
     }
 
     pub fn key_tap(&mut self, key: VirtualKey, modifiers: Modifiers) -> Result<(), String> {
-        let mod_keys = modifiers.to_keys();
+        let mod_keys = modifiers.sanitized_for_key(key).to_keys();
         for mk in &mod_keys {
             self.key_down(*mk)?;
         }

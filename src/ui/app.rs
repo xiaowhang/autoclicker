@@ -338,9 +338,10 @@ impl AutoClickerApp {
 
         match action {
             Action::KeyTap { key, modifiers } => {
+                let sanitized = mods.sanitized_for_key(vk);
                 *key = vk;
-                *modifiers = mods;
-                Some(format!("{}{}", mods.format_prefix(), vk.short_label()))
+                *modifiers = sanitized;
+                Some(format!("{}{}", sanitized.format_prefix(), vk.short_label()))
             }
             Action::KeyPress { key } | Action::KeyRelease { key } => {
                 *key = vk;

@@ -99,6 +99,12 @@ pub fn show_action_editor(
             changed |= show_coord_target(ui, target, pick_hotkey, live_cursor);
         }
         Action::KeyTap { key, modifiers } => {
+            modifiers.sanitize_for_key(*key);
+            let is_ctrl_key = matches!(key, VirtualKey::LCtrl | VirtualKey::RCtrl);
+            let is_shift_key = matches!(key, VirtualKey::LShift | VirtualKey::RShift);
+            let is_alt_key = matches!(key, VirtualKey::LAlt | VirtualKey::RAlt);
+            let is_win_key = matches!(key, VirtualKey::LWin);
+
             ui.row().w_fill().gap(8).items_center().children(|ui| {
                 ui.text("目标按键").w(LABEL_W).truncate().muted();
                 if ui
@@ -108,6 +114,7 @@ pub fn show_action_editor(
                     .disabled(*capturing_key)
                     .changed()
                 {
+                    modifiers.sanitize_for_key(*key);
                     changed = true;
                 }
                 show_key_capture_button(
@@ -130,28 +137,28 @@ pub fn show_action_editor(
                 ui.text("组合修饰").w(LABEL_W).truncate().muted();
                 if ui
                     .checkbox(&mut modifiers.ctrl, "Ctrl")
-                    .disabled(*capturing_key)
+                    .disabled(*capturing_key || is_ctrl_key)
                     .changed()
                 {
                     changed = true;
                 }
                 if ui
                     .checkbox(&mut modifiers.shift, "Shift")
-                    .disabled(*capturing_key)
+                    .disabled(*capturing_key || is_shift_key)
                     .changed()
                 {
                     changed = true;
                 }
                 if ui
                     .checkbox(&mut modifiers.alt, "Alt")
-                    .disabled(*capturing_key)
+                    .disabled(*capturing_key || is_alt_key)
                     .changed()
                 {
                     changed = true;
                 }
                 if ui
                     .checkbox(&mut modifiers.win, "Win")
-                    .disabled(*capturing_key)
+                    .disabled(*capturing_key || is_win_key)
                     .changed()
                 {
                     changed = true;

@@ -214,7 +214,12 @@ impl Action {
                 )
             }
             Self::KeyTap { key, modifiers } => {
-                format!("按键 {}{}", modifiers.format_prefix(), key.short_label())
+                let effective_mods = modifiers.sanitized_for_key(*key);
+                format!(
+                    "按键 {}{}",
+                    effective_mods.format_prefix(),
+                    key.short_label()
+                )
             }
             Self::KeyPress { key } => format!("按下 {}", key.short_label()),
             Self::KeyRelease { key } => format!("抬起 {}", key.short_label()),
