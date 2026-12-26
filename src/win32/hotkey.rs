@@ -30,6 +30,42 @@ impl HotkeyHandle {
         ui_events: Sender<UiEvent>,
         waker: Arc<Mutex<Option<Waker>>>,
     ) -> Self {
+        Self::spawn_with_state(
+            initial_hotkeys,
+            initial_trigger_mode,
+            false,
+            runtime,
+            ui_events,
+            waker,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn spawn_suspended(
+        initial_hotkeys: HotkeyConfig,
+        initial_trigger_mode: TriggerMode,
+        runtime: Arc<SharedRuntime>,
+        ui_events: Sender<UiEvent>,
+        waker: Arc<Mutex<Option<Waker>>>,
+    ) -> Self {
+        Self::spawn_with_state(
+            initial_hotkeys,
+            initial_trigger_mode,
+            true,
+            runtime,
+            ui_events,
+            waker,
+        )
+    }
+
+    fn spawn_with_state(
+        initial_hotkeys: HotkeyConfig,
+        initial_trigger_mode: TriggerMode,
+        initial_suspended: bool,
+        runtime: Arc<SharedRuntime>,
+        ui_events: Sender<UiEvent>,
+        waker: Arc<Mutex<Option<Waker>>>,
+    ) -> Self {
         let (tx, rx) = channel::<HotkeyCommand>();
         let thread_id = Arc::new(AtomicU32::new(0));
         let tid_clone = Arc::clone(&thread_id);
@@ -40,6 +76,7 @@ impl HotkeyHandle {
                 run_hotkey_loop(
                     initial_hotkeys,
                     initial_trigger_mode,
+                    initial_suspended,
                     rx,
                     tid_clone,
                     runtime,
@@ -183,9 +220,11 @@ fn register_all(hotkeys: HotkeyConfig, suspended: bool) -> Option<String> {
 }
 
 #[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
 fn run_hotkey_loop(
     mut hotkeys: HotkeyConfig,
     mut trigger_mode: TriggerMode,
+    mut suspended: bool,
     rx: Receiver<HotkeyCommand>,
     thread_id: Arc<AtomicU32>,
     runtime: Arc<SharedRuntime>,
@@ -206,7 +245,6 @@ fn run_hotkey_loop(
         thread_id.store(GetCurrentThreadId(), Ordering::Release);
     }
 
-    let mut suspended = false;
     let mut hold_active = false;
     let mut last_cursor = get_cursor_pos().unwrap_or((0, 0));
     runtime.set_cursor(last_cursor.0, last_cursor.1);
@@ -316,9 +354,11 @@ fn run_hotkey_loop(
 }
 
 #[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
 fn run_hotkey_loop(
     _hotkeys: HotkeyConfig,
     _trigger_mode: TriggerMode,
+    _suspended: bool,
     rx: Receiver<HotkeyCommand>,
     _thread_id: Arc<AtomicU32>,
     _runtime: Arc<SharedRuntime>,

@@ -873,3 +873,303 @@ fn apply_coord_to_action(action: &mut Action, x: i32, y: i32) -> bool {
 fn generate_profile_id() -> String {
     format!("profile_{:016x}", fastrand::u64(..))
 }
+
+#[cfg(test)]
+mod visual_verify {
+    use std::fs;
+    use std::path::Path;
+
+    use cpui::{Context, Offscreen};
+
+    use super::*;
+    use crate::model::action::{MouseActionKind, MouseButton};
+    use crate::model::profile::StopCondition;
+    use crate::ui::theme::build_themes;
+    use crate::win32::input::InputBackend;
+
+    #[derive(Default)]
+    struct NoopBackend;
+
+    impl InputBackend for NoopBackend {
+        fn move_mouse(&self, _x: i32, _y: i32) -> Result<(), String> {
+            Ok(())
+        }
+        fn mouse_down(&self, _button: MouseButton) -> Result<(), String> {
+            Ok(())
+        }
+        fn mouse_up(&self, _button: MouseButton) -> Result<(), String> {
+            Ok(())
+        }
+        fn mouse_wheel(&self, _delta: i32) -> Result<(), String> {
+            Ok(())
+        }
+        fn key_down(&self, _key: crate::model::key::VirtualKey) -> Result<(), String> {
+            Ok(())
+        }
+        fn key_up(&self, _key: crate::model::key::VirtualKey) -> Result<(), String> {
+            Ok(())
+        }
+        fn type_unicode_text(&self, _text: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn make_preview_app(
+        config: AppConfig,
+        macro_loop_expanded: bool,
+        dirty: bool,
+        open_settings_on_start: bool,
+    ) -> AutoClickerApp {
+        let runtime = SharedRuntime::new();
+        runtime.set_cursor(1280, 720);
+        let (ui_events_tx, ui_events_rx) = channel::<UiEvent>();
+        let waker_slot: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
+        let engine = EngineHandle::spawn_with_backend(
+            Arc::new(NoopBackend),
+            Arc::clone(&runtime),
+            ui_events_tx.clone(),
+            Arc::clone(&waker_slot),
+        );
+        let hotkey = HotkeyHandle::spawn_suspended(
+            config.hotkeys,
+            config.active_profile().trigger_mode,
+            Arc::clone(&runtime),
+            ui_events_tx,
+            Arc::clone(&waker_slot),
+        );
+
+        AutoClickerApp {
+            hotkey_draft: config.hotkeys,
+            config,
+            config_path: std::env::temp_dir().join("autoclicker_preview_unused.json"),
+            runtime,
+            engine,
+            hotkey,
+            ui_events_rx,
+            waker_slot,
+            is_elevated: false,
+            hotkey_warning: None,
+            selected_step_idx: 0,
+            macro_loop_expanded,
+            dirty,
+            applied_theme: None,
+            applied_topmost: Some(false),
+            pending_toasts: Vec::new(),
+            settings_open: open_settings_on_start,
+            profile_dialog_mode: ProfileNameMode::Create,
+            profile_name_input: String::new(),
+        }
+    }
+
+    fn write_bmp(path: &Path, width: u32, height: u32, pixels: &[u32]) {
+        let row_bytes = width * 4;
+        let pixel_bytes = row_bytes * height;
+        let file_size = 54 + pixel_bytes;
+        let mut buf = Vec::with_capacity(file_size as usize);
+        // BITMAPFILEHEADER (14 bytes)
+        buf.extend_from_slice(b"BM");
+        buf.extend_from_slice(&file_size.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&54u32.to_le_bytes());
+        // BITMAPINFOHEADER (40 bytes), negative height = top-down BGRA
+        buf.extend_from_slice(&40u32.to_le_bytes());
+        buf.extend_from_slice(&(width as i32).to_le_bytes());
+        buf.extend_from_slice(&(-(height as i32)).to_le_bytes());
+        buf.extend_from_slice(&1u16.to_le_bytes());
+        buf.extend_from_slice(&32u16.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&pixel_bytes.to_le_bytes());
+        buf.extend_from_slice(&2835u32.to_le_bytes());
+        buf.extend_from_slice(&2835u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+
+        for &argb in pixels {
+            let b = (argb & 0xFF) as u8;
+            let g = ((argb >> 8) & 0xFF) as u8;
+            let r = ((argb >> 16) & 0xFF) as u8;
+            let a = ((argb >> 24) & 0xFF) as u8;
+            buf.extend_from_slice(&[b, g, r, a]);
+        }
+        fs::write(path, buf).expect("write bmp");
+    }
+
+    fn render_case(
+        out_dir: &Path,
+        name: &str,
+        width: f32,
+        height: f32,
+        mut app: AutoClickerApp,
+        open_settings: bool,
+    ) {
+        let (light, dark) = build_themes();
+        let initial_theme = match app.config.theme {
+            ThemeChoice::Dark => dark,
+            ThemeChoice::Light | ThemeChoice::System => light,
+        };
+        let mut ctx = Context::new(initial_theme);
+        ctx.set_themes(light, dark);
+        ctx.set_locale(cpui::Locale::zh_cn());
+        let mut target = Offscreen::new(width, height, 1.0).expect("offscreen");
+
+        if open_settings {
+            struct OpenSettingsWrap(AutoClickerApp, bool);
+            impl App for OpenSettingsWrap {
+                fn ui(&mut self, ui: &mut Ui<'_>) {
+                    if !self.1 {
+                        self.1 = true;
+                        ui.open_dialog(DIALOG_SETTINGS);
+                    }
+                    self.0.ui(ui);
+                }
+            }
+            let mut wrapped = OpenSettingsWrap(app, false);
+            for _ in 0..4 {
+                ctx.frame(&mut target, &mut wrapped);
+            }
+            let snap = target.snapshot();
+            assert_eq!((snap.width, snap.height), (width as u32, height as u32));
+            write_bmp(
+                &out_dir.join(format!("{name}.bmp")),
+                snap.width,
+                snap.height,
+                &snap.pixels,
+            );
+            wrapped.0.engine.shutdown();
+            wrapped.0.hotkey.shutdown();
+            return;
+        }
+
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut app);
+        }
+        let snap = target.snapshot();
+        assert_eq!((snap.width, snap.height), (width as u32, height as u32));
+        write_bmp(
+            &out_dir.join(format!("{name}.bmp")),
+            snap.width,
+            snap.height,
+            &snap.pixels,
+        );
+        app.engine.shutdown();
+        app.hotkey.shutdown();
+    }
+
+    #[test]
+    fn render_ui_snapshots_when_requested() {
+        let Ok(dir) = std::env::var("AUTOCLICKER_DUMP_SNAPSHOTS") else {
+            return;
+        };
+        let out_dir = PathBuf::from(dir);
+        fs::create_dir_all(&out_dir).expect("create snapshot dir");
+
+        // 1. 浅色 · 快速连点（固定坐标 + 指定次数）
+        let mut c1 = AppConfig {
+            theme: ThemeChoice::Light,
+            ..Default::default()
+        };
+        c1.active_profile_mut().quick.action = Action::MouseButton {
+            button: MouseButton::Left,
+            kind: MouseActionKind::Click,
+            target: CoordTarget::Fixed { x: 1280, y: 720 },
+        };
+        c1.active_profile_mut().stop_condition = StopCondition::MaxCount(100);
+        render_case(
+            &out_dir,
+            "01_quick_light_960x660",
+            960.0,
+            660.0,
+            make_preview_app(c1, false, true, false),
+            false,
+        );
+
+        // 2. 深色 · 快速连点（检查纯白主色文字、分段控制器与未保存琥珀胶囊）
+        let mut c2 = AppConfig {
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        c2.active_profile_mut().quick.interval_ms = 500;
+        c2.active_profile_mut().stop_condition = StopCondition::MaxCount(100);
+        render_case(
+            &out_dir,
+            "02_quick_dark_960x660",
+            960.0,
+            660.0,
+            make_preview_app(c2, false, true, false),
+            false,
+        );
+
+        // 3. 浅色 · 宏序列空态（检查 16px 对齐、禁用开始运行、无孤字折行）
+        let mut c3 = AppConfig {
+            theme: ThemeChoice::Light,
+            ..Default::default()
+        };
+        c3.active_profile_mut().mode = AppMode::Macro;
+        c3.active_profile_mut().macro_steps.clear();
+        c3.active_profile_mut().stop_condition = StopCondition::MaxCount(100);
+        render_case(
+            &out_dir,
+            "03_macro_empty_light_960x660",
+            960.0,
+            660.0,
+            make_preview_app(c3, false, true, false),
+            false,
+        );
+
+        // 4. 深色 · 宏序列有步骤 + 固定坐标 + 折叠摘要胶囊
+        let mut c4 = AppConfig {
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        c4.active_profile_mut().mode = AppMode::Macro;
+        c4.active_profile_mut().stop_condition = StopCondition::MaxCount(100);
+        c4.active_profile_mut().macro_steps[0].action = Action::MouseButton {
+            button: MouseButton::Left,
+            kind: MouseActionKind::Click,
+            target: CoordTarget::Fixed { x: 960, y: 540 },
+        };
+        render_case(
+            &out_dir,
+            "04_macro_steps_dark_960x660",
+            960.0,
+            660.0,
+            make_preview_app(c4, false, true, false),
+            false,
+        );
+
+        // 5. 最小窗口 800x560 · 深色 · 宏序列最高展开态（固定坐标 + 宏循环展开 + 指定轮次）
+        let mut c5 = AppConfig {
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        c5.active_profile_mut().mode = AppMode::Macro;
+        c5.active_profile_mut().stop_condition = StopCondition::MaxCount(100);
+        c5.active_profile_mut().macro_steps[0].action = Action::MouseButton {
+            button: MouseButton::Left,
+            kind: MouseActionKind::Click,
+            target: CoordTarget::Fixed { x: 960, y: 540 },
+        };
+        render_case(
+            &out_dir,
+            "05_macro_max_expanded_800x560",
+            800.0,
+            560.0,
+            make_preview_app(c5, true, false, false),
+            false,
+        );
+
+        // 6. 深色 · 设置弹窗
+        let c6 = AppConfig {
+            theme: ThemeChoice::Dark,
+            ..Default::default()
+        };
+        render_case(
+            &out_dir,
+            "06_settings_dark_960x660",
+            960.0,
+            660.0,
+            make_preview_app(c6, false, false, true),
+            true,
+        );
+    }
+}
