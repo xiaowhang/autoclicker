@@ -118,7 +118,8 @@ BREAKING CHANGE: 旧版 config.json 需通过导入工具或按 v2 schema 迁移
 发版变更版本号时，以下位置必须保持一致：
 
 1. `Cargo.toml` → `[package].version`
-2. `CHANGELOG.md` → `## [X.Y.Z] - YYYY-MM-DD`
+2. `assets/autoclicker.manifest` → `<assemblyIdentity version="X.Y.Z.0" ... />`
+3. `CHANGELOG.md` → `## [X.Y.Z] - YYYY-MM-DD`
 
 ---
 
