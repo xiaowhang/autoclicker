@@ -18,3 +18,7 @@ cargo run --release
 ## 工程规范
 
 提交信息、版本号与变更日志请遵循 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 开源协议
+
+本项目采用 [GNU General Public License v3.0 (GPL-3.0-or-later)](LICENSE) 强传染性开源协议，任何基于本项目的修改或衍生分发均须以相同协议开放源代码。

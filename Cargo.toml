@@ -3,7 +3,7 @@ name = "autoclicker"
 version = "0.1.0"
 edition = "2024"
 description = "基于 CPUI 与 Win32 API 的轻量级 Windows 鼠标键盘连点与宏工具"
-license = "MIT"
+license = "GPL-3.0-or-later"
 rust-version = "1.89"
 
 [dependencies]
