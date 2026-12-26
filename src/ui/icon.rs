@@ -1,27 +1,25 @@
 use cpui::Bitmap;
 
-/// 生成 64×64 抗锯齿应用图标（蓝色圆角底 + 点击波纹 + 白色光标箭头）。
+/// 生成 64×64 抗锯齿窗口/任务栏图标，与 `assets/autoclicker.ico` 视觉保持完全一致。
 pub fn build_app_icon() -> Option<Bitmap> {
     const SIZE: usize = 64;
     let mut rgba = vec![0u8; SIZE * SIZE * 4];
 
-    let s = SIZE as f32;
-    let radius = 14.0_f32;
-
-    // 指针多边形顶点（基于 64×64 坐标系）
+    let tip_x = 24.5_f32;
+    let tip_y = 20.5_f32;
     let cursor_poly: [(f32, f32); 7] = [
-        (22.0, 17.0),
-        (22.0, 48.0),
-        (29.5, 40.5),
-        (35.0, 51.0),
-        (40.5, 48.0),
-        (35.0, 37.5),
-        (45.5, 37.5),
+        (24.5, 20.5),
+        (24.5, 49.5),
+        (31.6, 42.4),
+        (36.8, 52.2),
+        (42.2, 49.3),
+        (37.0, 39.5),
+        (47.0, 39.5),
     ];
+    let shadow_poly: [(f32, f32); 7] = cursor_poly.map(|(x, y)| (x + 1.3, y + 2.0));
 
     for y in 0..SIZE {
         for x in 0..SIZE {
-            // 2×2 超采样抗锯齿
             let mut acc_r = 0.0_f32;
             let mut acc_g = 0.0_f32;
             let mut acc_b = 0.0_f32;
@@ -32,33 +30,42 @@ pub fn build_app_icon() -> Option<Bitmap> {
                     let px = x as f32 + (sx as f32 + 0.5) * 0.5;
                     let py = y as f32 + (sy as f32 + 0.5) * 0.5;
 
-                    let sd_bg =
-                        sd_rounded_box(px - s * 0.5, py - s * 0.5, s * 0.46, s * 0.46, radius);
-                    if sd_bg > 0.0 {
+                    let sd = sd_rounded_box(px - 32.0, py - 32.0, 29.0, 29.0, 14.0);
+                    if sd > 0.0 {
                         continue;
                     }
 
-                    // 蓝紫渐变背景（#3B82F6 -> #1D4ED8）
-                    let t = ((px + py) / (2.0 * s)).clamp(0.0, 1.0);
+                    let t = ((px * 0.42 + py * 0.58) / 64.0).clamp(0.0, 1.0);
                     let mut r = 59.0 + (29.0 - 59.0) * t;
                     let mut g = 130.0 + (78.0 - 130.0) * t;
                     let mut b = 246.0 + (216.0 - 246.0) * t;
 
-                    // 左上点击波纹（以指针尖端 (22, 17) 为圆心）
-                    let dist_tip = ((px - 22.0).powi(2) + (py - 17.0).powi(2)).sqrt();
-                    let ring1 = (dist_tip - 8.5).abs() < 1.35;
-                    let ring2 = (dist_tip - 14.0).abs() < 1.15 && px < 32.0 && py < 28.0;
-                    if ring1 {
-                        r = r * 0.4 + 255.0 * 0.6;
-                        g = g * 0.4 + 255.0 * 0.6;
-                        b = b * 0.4 + 255.0 * 0.6;
-                    } else if ring2 {
-                        r = r * 0.68 + 255.0 * 0.32;
-                        g = g * 0.68 + 255.0 * 0.32;
-                        b = b * 0.68 + 255.0 * 0.32;
+                    if sd > -1.4 && py < 32.0 {
+                        let hi = 0.22 * (1.0 - py / 32.0);
+                        r = r * (1.0 - hi) + 255.0 * hi;
+                        g = g * (1.0 - hi) + 255.0 * hi;
+                        b = b * (1.0 - hi) + 255.0 * hi;
                     }
 
-                    // 白色鼠标光标主体
+                    let dist = (px - tip_x).hypot(py - tip_y);
+                    if (dist - 7.8).abs() < 1.3 {
+                        let alpha = 0.62;
+                        r = r * (1.0 - alpha) + 255.0 * alpha;
+                        g = g * (1.0 - alpha) + 255.0 * alpha;
+                        b = b * (1.0 - alpha) + 255.0 * alpha;
+                    } else if (dist - 13.0).abs() < 1.15 {
+                        let alpha = 0.34;
+                        r = r * (1.0 - alpha) + 255.0 * alpha;
+                        g = g * (1.0 - alpha) + 255.0 * alpha;
+                        b = b * (1.0 - alpha) + 255.0 * alpha;
+                    }
+
+                    if point_in_polygon(px, py, &shadow_poly) {
+                        r *= 0.66;
+                        g *= 0.66;
+                        b *= 0.66;
+                    }
+
                     if point_in_polygon(px, py, &cursor_poly) {
                         r = 255.0;
                         g = 255.0;
