@@ -1,15 +1,18 @@
-use cpui::Ui;
+use cpui::{IconName, Scrollbar, Ui};
 
 use crate::model::action::Action;
 use crate::model::key::HotkeyBinding;
 use crate::model::profile::{MacroStep, Profile};
-use crate::ui::action_editor::{show_action_editor, show_stop_condition};
+use crate::ui::action_editor::{show_action_editor, show_stop_condition, stop_condition_summary};
 
-/// 宏序列编排主面板（左列表 + 右编辑器），返回配置是否修改。
+const LABEL_W: f32 = 72.0;
+
+/// 宏序列编排主面板（左可拖拽步骤列表 + 右独立滚动编辑区与可折叠循环卡片），返回配置是否修改。
 pub fn show_macro_panel(
     ui: &mut Ui<'_>,
     profile: &mut Profile,
     selected_idx: &mut usize,
+    loop_card_expanded: &mut bool,
     running_step: Option<usize>,
     pick_hotkey: HotkeyBinding,
     live_cursor: (i32, i32),
@@ -20,10 +23,10 @@ pub fn show_macro_panel(
         *selected_idx = profile.macro_steps.len() - 1;
     }
 
-    ui.row().fill().p(14).gap(12).children(|ui| {
-        // 左侧：步骤列表 + 循环控制
+    ui.row().fill().p(12).gap(12).children(|ui| {
+        // 左侧：可拖拽排序的步骤列表
         ui.column()
-            .w(340)
+            .w(300)
             .h_fill()
             .p(12)
             .gap(10)
@@ -32,10 +35,17 @@ pub fn show_macro_panel(
             .rounded_lg()
             .children(|ui| {
                 ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    ui.heading("宏步骤列表");
+                    ui.heading("宏步骤");
                     ui.badge(format!("{}", profile.macro_steps.len()));
                     ui.spacer();
-                    if ui.button("+ 新增").primary().small().clicked() {
+                    // 降级为描边次级按钮，避免与底部“开始运行”抢夺主视觉焦点
+                    if ui
+                        .button("新增")
+                        .icon(IconName::Plus)
+                        .outline()
+                        .small()
+                        .clicked()
+                    {
                         let next_id = profile.next_step_id();
                         profile
                             .macro_steps
@@ -48,145 +58,170 @@ pub fn show_macro_panel(
 
                 if profile.macro_steps.is_empty() {
                     ui.empty("暂无宏步骤")
-                        .description("点击右上角“+ 新增”添加鼠标、键盘或延时动作。");
+                        .description("点击右上角「新增」添加鼠标、键盘或延时动作。");
                 } else {
-                    let mut move_up: Option<usize> = None;
-                    let mut move_down: Option<usize> = None;
-                    let mut duplicate_idx: Option<usize> = None;
-                    let mut remove_idx: Option<usize> = None;
-                    let len = profile.macro_steps.len();
+                    let step_ids: Vec<u64> = profile.macro_steps.iter().map(|s| s.id).collect();
+                    let selected_id = step_ids.get(*selected_idx).copied();
+                    let running_id = running_step.and_then(|i| step_ids.get(i).copied());
 
-                    ui.scroll().fill().children(|ui| {
-                        ui.column().w_fill().gap(6).children(|ui| {
-                            let theme = ui.theme();
-                            for (idx, step) in profile.macro_steps.iter_mut().enumerate() {
-                                let is_selected = *selected_idx == idx;
-                                let is_running = running_step == Some(idx);
+                    let mut clicked_id: Option<u64> = None;
+                    let mut duplicate_id: Option<u64> = None;
+                    let mut remove_id: Option<u64> = None;
 
-                                ui.key(step.id, |ui| {
-                                    let row_bg = if is_running {
-                                        theme.success.alpha(0.14)
-                                    } else if is_selected {
-                                        theme.accent.alpha(0.12)
-                                    } else {
-                                        theme.muted.alpha(0.55)
-                                    };
-                                    let border_color = if is_running {
-                                        theme.success
-                                    } else if is_selected {
-                                        theme.accent
-                                    } else {
-                                        theme.border
-                                    };
+                    ui.scroll()
+                        .fill()
+                        .scrollbar(Scrollbar::Auto)
+                        .children(|ui| {
+                            ui.column().w_fill().pr(6).children(|ui| {
+                                let moved = ui
+                                    .reorderable(&mut profile.macro_steps, |step| step.id)
+                                    .w_fill()
+                                    .gap(6)
+                                    .show(|ui, step, item| {
+                                        let idx = step_ids
+                                            .iter()
+                                            .position(|&id| id == step.id)
+                                            .unwrap_or(0);
+                                        let is_selected = selected_id == Some(step.id);
+                                        let is_running = running_id == Some(step.id);
+                                        let theme = ui.theme();
 
-                                    let (_, resp) = ui
-                                        .column()
-                                        .w_fill()
-                                        .px(10)
-                                        .py(8)
-                                        .gap(6)
-                                        .bg(row_bg)
-                                        .border(1, border_color)
-                                        .rounded_md()
-                                        .children_with_response(|ui| {
-                                            ui.row().w_fill().gap(6).items_center().children(
-                                                |ui| {
-                                                    if ui.checkbox(&mut step.enabled, "").changed()
-                                                    {
-                                                        changed = true;
-                                                    }
-                                                    let title = step.display_title(idx);
-                                                    {
-                                                        let txt =
-                                                            ui.text(title).truncate().w_fill();
-                                                        if !step.enabled {
-                                                            txt.muted();
-                                                        } else if is_selected {
-                                                            txt.font_bold();
+                                        let row_bg = if is_running {
+                                            theme.success.alpha(0.14)
+                                        } else if is_selected {
+                                            theme.accent.alpha(0.12)
+                                        } else {
+                                            theme.muted.alpha(0.55)
+                                        };
+                                        let border_color = if is_running {
+                                            theme.success
+                                        } else if is_selected {
+                                            theme.accent
+                                        } else {
+                                            theme.border
+                                        };
+
+                                        ui.column()
+                                            .w_fill()
+                                            .px(8)
+                                            .py(7)
+                                            .gap(4)
+                                            .bg(row_bg)
+                                            .border(1, border_color)
+                                            .rounded_md()
+                                            .children(|ui| {
+                                                // 第一行：拖拽手柄 + 启用勾选 + 标题 + 运行中标记
+                                                ui.row().w_fill().gap(6).items_center().children(
+                                                    |ui| {
+                                                        ui.icon(IconName::GripVertical)
+                                                            .size(14)
+                                                            .text_color(theme.muted_foreground)
+                                                            .tooltip("拖拽调整执行顺序");
+                                                        if ui
+                                                            .checkbox(&mut step.enabled, "")
+                                                            .changed()
+                                                        {
+                                                            changed = true;
                                                         }
-                                                    }
-                                                    if is_running {
-                                                        ui.badge("执行中").success();
-                                                    }
-                                                },
-                                            );
+                                                        let title = step.display_title(idx);
+                                                        {
+                                                            let txt =
+                                                                ui.text(title).truncate().w_fill();
+                                                            if !step.enabled {
+                                                                txt.muted();
+                                                            } else if is_selected {
+                                                                txt.font_bold();
+                                                            }
+                                                        }
+                                                        if is_running {
+                                                            ui.badge("运行中").success();
+                                                        }
+                                                    },
+                                                );
 
-                                            ui.row().w_fill().gap(4).items_center().children(
-                                                |ui| {
-                                                    let delay_info = if step.jitter_after_ms > 0 {
-                                                        format!(
-                                                            "后置 {}±{}ms",
-                                                            step.delay_after_ms,
-                                                            step.jitter_after_ms
-                                                        )
-                                                    } else {
-                                                        format!("后置 {}ms", step.delay_after_ms)
-                                                    };
-                                                    ui.text(delay_info).text_sm().muted();
-                                                    ui.spacer();
-                                                    if ui
-                                                        .button("↑")
-                                                        .ghost()
-                                                        .small()
-                                                        .disabled(idx == 0)
-                                                        .tooltip("上移")
-                                                        .clicked()
-                                                    {
-                                                        move_up = Some(idx);
-                                                    }
-                                                    if ui
-                                                        .button("↓")
-                                                        .ghost()
-                                                        .small()
-                                                        .disabled(idx + 1 >= len)
-                                                        .tooltip("下移")
-                                                        .clicked()
-                                                    {
-                                                        move_down = Some(idx);
-                                                    }
-                                                    if ui.button("复制").ghost().small().clicked()
-                                                    {
-                                                        duplicate_idx = Some(idx);
-                                                    }
-                                                    if ui.button("删").ghost().small().clicked() {
-                                                        remove_idx = Some(idx);
-                                                    }
-                                                },
-                                            );
-                                        });
-                                    if resp.clicked() {
-                                        *selected_idx = idx;
+                                                // 第二行：后置延时摘要 + 复制/删除图标按钮
+                                                ui.row().w_fill().gap(4).items_center().children(
+                                                    |ui| {
+                                                        let delay_info = if step.jitter_after_ms > 0
+                                                        {
+                                                            format!(
+                                                                "后置 {}±{}ms",
+                                                                step.delay_after_ms,
+                                                                step.jitter_after_ms
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "后置 {}ms",
+                                                                step.delay_after_ms
+                                                            )
+                                                        };
+                                                        ui.text(delay_info)
+                                                            .text_sm()
+                                                            .truncate()
+                                                            .muted();
+                                                        ui.spacer();
+                                                        if ui
+                                                            .button("复制步骤")
+                                                            .icon(IconName::Copy)
+                                                            .icon_only()
+                                                            .ghost()
+                                                            .small()
+                                                            .tooltip("复制此步骤")
+                                                            .clicked()
+                                                        {
+                                                            duplicate_id = Some(step.id);
+                                                        }
+                                                        if ui
+                                                            .button("删除步骤")
+                                                            .icon(IconName::Trash)
+                                                            .icon_only()
+                                                            .ghost()
+                                                            .small()
+                                                            .tooltip("删除此步骤")
+                                                            .clicked()
+                                                        {
+                                                            remove_id = Some(step.id);
+                                                        }
+                                                    },
+                                                );
+                                            });
+
+                                        if item.clicked() {
+                                            clicked_id = Some(step.id);
+                                        }
+                                    });
+
+                                if let Some((from, to)) = moved {
+                                    if *selected_idx == from {
+                                        *selected_idx = to;
+                                    } else if from < *selected_idx && *selected_idx <= to {
+                                        *selected_idx -= 1;
+                                    } else if to <= *selected_idx && *selected_idx < from {
+                                        *selected_idx += 1;
                                     }
-                                });
-                            }
+                                    changed = true;
+                                }
+                            });
                         });
-                    });
 
-                    if let Some(i) = move_up
-                        && i > 0
+                    if let Some(id) = clicked_id
+                        && let Some(pos) = profile.macro_steps.iter().position(|s| s.id == id)
                     {
-                        profile.macro_steps.swap(i, i - 1);
-                        if *selected_idx == i {
-                            *selected_idx = i - 1;
-                        }
-                        changed = true;
-                    } else if let Some(i) = move_down
-                        && i + 1 < profile.macro_steps.len()
+                        *selected_idx = pos;
+                    }
+                    if let Some(id) = duplicate_id
+                        && let Some(pos) = profile.macro_steps.iter().position(|s| s.id == id)
                     {
-                        profile.macro_steps.swap(i, i + 1);
-                        if *selected_idx == i {
-                            *selected_idx = i + 1;
-                        }
-                        changed = true;
-                    } else if let Some(i) = duplicate_idx {
                         let next_id = profile.next_step_id();
-                        let mut copy = profile.macro_steps[i].clone();
+                        let mut copy = profile.macro_steps[pos].clone();
                         copy.id = next_id;
-                        profile.macro_steps.insert(i + 1, copy);
-                        *selected_idx = i + 1;
+                        profile.macro_steps.insert(pos + 1, copy);
+                        *selected_idx = pos + 1;
                         changed = true;
-                    } else if let Some(i) = remove_idx {
-                        profile.macro_steps.remove(i);
+                    } else if let Some(id) = remove_id
+                        && let Some(pos) = profile.macro_steps.iter().position(|s| s.id == id)
+                    {
+                        profile.macro_steps.remove(pos);
                         if *selected_idx >= profile.macro_steps.len()
                             && !profile.macro_steps.is_empty()
                         {
@@ -194,42 +229,55 @@ pub fn show_macro_panel(
                         }
                         changed = true;
                     }
+
+                    ui.text("提示：拖拽卡片可调整步骤顺序，Alt+↑/↓ 支持键盘排序")
+                        .text_sm()
+                        .muted();
                 }
             });
 
-        // 右侧：当前步骤属性编辑 + 轮次循环设置
-        ui.column().fill().gap(12).children(|ui| {
-            ui.scroll().fill().children(|ui| {
-                ui.column().w_fill().gap(12).children(|ui| {
-                    // 选中步骤编辑器
+        // 右侧：独立垂直滚动区（确保无横向溢出，内容超长时自动显示滚动条）
+        ui.scroll()
+            .fill()
+            .scrollbar(Scrollbar::Auto)
+            .children(|ui| {
+                ui.column().w_fill().min_w(0).pr(10).gap(12).children(|ui| {
+                    // 卡片 1：当前选中步骤编辑器
                     ui.column()
                         .w_fill()
-                        .p(16)
-                        .gap(12)
+                        .min_w(0)
+                        .p(14)
+                        .gap(10)
                         .bg_surface()
                         .bordered()
                         .rounded_lg()
                         .children(|ui| {
                             if let Some(step) = profile.macro_steps.get_mut(*selected_idx) {
-                                ui.row().w_fill().items_center().children(|ui| {
+                                ui.row().w_fill().items_center().gap(8).children(|ui| {
                                     ui.heading(format!("编辑步骤 #{}", *selected_idx + 1));
                                     ui.spacer();
-                                    if ui.switch(&mut step.enabled, "启用此步骤").changed() {
+                                    if ui.switch(&mut step.enabled, "启用").changed() {
                                         changed = true;
                                     }
                                 });
                                 ui.separator();
 
-                                ui.row().w_fill().gap(10).items_center().children(|ui| {
-                                    ui.text("步骤备注").w(76).muted();
-                                    if ui
-                                        .text_input(&mut step.label)
-                                        .placeholder("可选名称，如：点击确认按钮")
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                });
+                                ui.row()
+                                    .w_fill()
+                                    .min_w(0)
+                                    .gap(10)
+                                    .items_center()
+                                    .children(|ui| {
+                                        ui.text("步骤备注").w(LABEL_W).truncate().muted();
+                                        if ui
+                                            .text_input(&mut step.label)
+                                            .small()
+                                            .placeholder("可选备注，如：点击确认按钮")
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    });
 
                                 changed |= show_action_editor(
                                     ui,
@@ -241,32 +289,44 @@ pub fn show_macro_panel(
 
                                 ui.separator();
 
-                                ui.row().w_fill().gap(10).items_center().children(|ui| {
-                                    ui.text("单步重复").w(76).muted();
-                                    if ui.number_input(&mut step.repeat, 1..=9999).w(96).changed() {
+                                // 独立行 1：单步重复
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    ui.text("单步重复").w(LABEL_W).truncate().muted();
+                                    if ui
+                                        .number_input(&mut step.repeat, 1..=9999)
+                                        .small()
+                                        .w(72)
+                                        .changed()
+                                    {
                                         changed = true;
                                     }
-                                    ui.text("次").text_sm().muted();
+                                    ui.text("次").text_sm().truncate().muted();
+                                });
 
-                                    ui.text("后置延时").ml(8).muted();
+                                // 独立行 2：后置延时与随机抖动（各自紧凑，不再挤压折行）
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    ui.text("后置延时").w(LABEL_W).truncate().muted();
                                     if ui
                                         .number_input(&mut step.delay_after_ms, 0..=3_600_000)
                                         .step(50)
-                                        .w(108)
+                                        .small()
+                                        .w(72)
                                         .changed()
                                     {
                                         changed = true;
                                     }
-                                    ui.text("±").text_sm().muted();
+                                    ui.text("ms").text_sm().truncate().muted();
+                                    ui.text("±").ml(6).text_sm().truncate().muted();
                                     if ui
                                         .number_input(&mut step.jitter_after_ms, 0..=600_000)
                                         .step(10)
-                                        .w(92)
+                                        .small()
+                                        .w(64)
                                         .changed()
                                     {
                                         changed = true;
                                     }
-                                    ui.text("ms").text_sm().muted();
+                                    ui.text("ms").text_sm().truncate().muted();
                                 });
                             } else {
                                 ui.empty("未选中步骤")
@@ -274,46 +334,94 @@ pub fn show_macro_panel(
                             }
                         });
 
-                    // 宏轮次与停止条件设置
+                    // 卡片 2：宏循环与停止条件（可折叠卡片，折叠态用胶囊展示摘要）
+                    let loop_summary = {
+                        let delay_part = if profile.macro_loop_jitter_ms > 0 {
+                            format!(
+                                "间隔 {}±{}ms",
+                                profile.macro_loop_delay_ms, profile.macro_loop_jitter_ms
+                            )
+                        } else {
+                            format!("间隔 {}ms", profile.macro_loop_delay_ms)
+                        };
+                        format!(
+                            "{delay_part} · {}",
+                            stop_condition_summary(profile.stop_condition, "轮")
+                        )
+                    };
+
                     ui.column()
                         .w_fill()
-                        .p(16)
-                        .gap(12)
+                        .min_w(0)
+                        .p(14)
+                        .gap(10)
                         .bg_surface()
                         .bordered()
                         .rounded_lg()
                         .children(|ui| {
-                            ui.heading("宏循环与停止条件");
-                            ui.separator();
+                            let chevron = if *loop_card_expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            };
+                            let (_, header_resp) = ui
+                                .row()
+                                .w_fill()
+                                .gap(8)
+                                .items_center()
+                                .children_with_response(|ui| {
+                                    ui.icon(chevron).size(16);
+                                    ui.heading("宏循环与停止条件");
+                                    ui.spacer();
+                                    ui.badge(loop_summary);
+                                });
+                            if header_resp.clicked() {
+                                *loop_card_expanded = !*loop_card_expanded;
+                            }
 
-                            ui.row().w_fill().gap(10).items_center().children(|ui| {
-                                ui.text("轮次间隔").w(76).muted();
-                                if ui
-                                    .number_input(&mut profile.macro_loop_delay_ms, 0..=3_600_000)
-                                    .step(100)
-                                    .w(120)
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                                ui.text("ms   随机抖动 ±").text_sm().muted();
-                                if ui
-                                    .number_input(&mut profile.macro_loop_jitter_ms, 0..=600_000)
-                                    .step(20)
-                                    .w(105)
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                                ui.text("ms").text_sm().muted();
-                            });
+                            if *loop_card_expanded {
+                                ui.separator();
 
-                            changed |=
-                                show_stop_condition(ui, &mut profile.stop_condition, "指定轮次");
+                                ui.row().w_fill().gap(8).items_center().children(|ui| {
+                                    ui.text("轮次间隔").w(LABEL_W).truncate().muted();
+                                    if ui
+                                        .number_input(
+                                            &mut profile.macro_loop_delay_ms,
+                                            0..=3_600_000,
+                                        )
+                                        .step(100)
+                                        .small()
+                                        .w(72)
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.text("ms").text_sm().truncate().muted();
+                                    ui.text("±").ml(6).text_sm().truncate().muted();
+                                    if ui
+                                        .number_input(
+                                            &mut profile.macro_loop_jitter_ms,
+                                            0..=600_000,
+                                        )
+                                        .step(20)
+                                        .small()
+                                        .w(64)
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    ui.text("ms").text_sm().truncate().muted();
+                                });
+
+                                changed |= show_stop_condition(
+                                    ui,
+                                    &mut profile.stop_condition,
+                                    "指定轮次",
+                                );
+                            }
                         });
                 });
             });
-        });
     });
 
     changed

@@ -1,7 +1,7 @@
-use cpui::Ui;
+use cpui::{IconName, Ui};
 
 use crate::model::key::{HotkeyBinding, VirtualKey};
-use crate::model::profile::HotkeyConfig;
+use crate::model::profile::{HotkeyConfig, ThemeChoice};
 
 pub const DIALOG_SETTINGS: &str = "settings_dialog";
 pub const DIALOG_PROFILE_NAME: &str = "profile_name_dialog";
@@ -13,7 +13,7 @@ pub enum ProfileNameMode {
     Rename,
 }
 
-/// 热键与权限设置弹窗的返回动作。
+/// 全局设置弹窗（外观主题 + 全局热键 + 权限）的返回动作。
 pub enum SettingsDialogAction {
     None,
     SaveHotkeys(HotkeyConfig),
@@ -21,23 +21,40 @@ pub enum SettingsDialogAction {
     RelaunchAdmin,
 }
 
-/// 渲染热键与权限设置弹窗。
+/// 渲染聚合后的全局设置弹窗（主题、全局热键与 Windows 权限管理）。
 pub fn show_settings_dialog(
     ui: &mut Ui<'_>,
+    theme: &mut ThemeChoice,
+    theme_changed: &mut bool,
     draft: &mut HotkeyConfig,
     is_elevated: bool,
 ) -> SettingsDialogAction {
     let mut action = SettingsDialogAction::None;
 
-    ui.dialog(DIALOG_SETTINGS)
-        .title("全局热键与权限设置")
-        .children(|ui| {
-            ui.column().w_fill().gap(14).children(|ui| {
-                ui.text("弹窗打开期间已自动暂停全局热键响应，防止修改时误触发连点。")
+    ui.dialog(DIALOG_SETTINGS).title("设置").children(|ui| {
+        ui.column().w_fill().gap(14).children(|ui| {
+            // 1. 外观主题设置
+            ui.row().w_fill().gap(12).items_center().children(|ui| {
+                ui.text("外观主题").w(72).truncate().font_medium();
+                let changed = ui.segmented(theme).small().children(|group| {
+                    group.item(ThemeChoice::System, "跟随系统");
+                    group.item(ThemeChoice::Light, "浅色");
+                    group.item(ThemeChoice::Dark, "深色");
+                });
+                if changed {
+                    *theme_changed = true;
+                }
+            });
+
+            ui.separator();
+
+            // 2. 全局热键设置
+            ui.column().w_fill().gap(8).children(|ui| {
+                ui.text("全局热键").font_bold();
+                ui.text("设置弹窗打开期间已自动暂停热键响应，防止修改时误触发连点。")
                     .text_sm()
                     .muted();
 
-                // 启停热键
                 ui.column()
                     .w_fill()
                     .p(12)
@@ -46,14 +63,13 @@ pub fn show_settings_dialog(
                     .rounded_md()
                     .children(|ui| {
                         ui.row().w_fill().items_center().children(|ui| {
-                            ui.text("启停 / 按住触发热键").font_bold();
+                            ui.text("启停 / 按住触发热键").font_medium();
                             ui.spacer();
                             ui.kbd(draft.toggle.display_text());
                         });
                         show_hotkey_row(ui, &mut draft.toggle);
                     });
 
-                // 取点热键
                 ui.column()
                     .w_fill()
                     .p(12)
@@ -62,7 +78,7 @@ pub fn show_settings_dialog(
                     .rounded_md()
                     .children(|ui| {
                         ui.row().w_fill().items_center().children(|ui| {
-                            ui.text("全局屏幕坐标取点热键").font_bold();
+                            ui.text("全局屏幕坐标取点热键").font_medium();
                             ui.spacer();
                             ui.kbd(draft.pick_coord.display_text());
                         });
@@ -73,46 +89,46 @@ pub fn show_settings_dialog(
                 if conflict {
                     ui.alert("启停热键与取点热键不能设为同一个按键。").danger();
                 }
+            });
 
-                ui.separator();
+            ui.separator();
 
-                // Windows 权限说明与一键提权
-                ui.row().w_fill().gap(10).items_center().children(|ui| {
-                    if is_elevated {
-                        ui.badge("当前已处于管理员权限").success();
-                        ui.text("可向高权限窗口与全屏/无边框游戏发送输入")
-                            .text_sm()
-                            .muted();
-                    } else {
-                        ui.badge("普通用户权限").warning();
-                        ui.spacer();
-                        if ui.button("以管理员身份重启").outline().small().clicked() {
-                            action = SettingsDialogAction::RelaunchAdmin;
-                        }
-                    }
-                });
-
-                ui.row().w_fill().gap(8).items_center().children(|ui| {
-                    if ui.button("恢复默认 (F6 / F8)").ghost().clicked() {
-                        *draft = HotkeyConfig::default();
-                    }
+            // 3. Windows 权限管理
+            ui.row().w_fill().gap(10).items_center().children(|ui| {
+                if is_elevated {
+                    ui.badge("管理员权限").icon(IconName::ShieldCheck).success();
+                    ui.text("可向高权限窗口与全屏/无边框游戏发送输入")
+                        .text_sm()
+                        .muted();
+                } else {
+                    ui.badge("普通权限").icon(IconName::Shield).warning();
+                    ui.text("部分高权限程序或游戏可能需要提权")
+                        .text_sm()
+                        .muted();
                     ui.spacer();
-                    if ui.button("取消").outline().clicked() {
-                        ui.close_dialog(DIALOG_SETTINGS);
-                        action = SettingsDialogAction::Closed;
+                    if ui.button("管理员重启").outline().small().clicked() {
+                        action = SettingsDialogAction::RelaunchAdmin;
                     }
-                    if ui
-                        .button("保存并生效")
-                        .primary()
-                        .disabled(conflict)
-                        .clicked()
-                    {
-                        ui.close_dialog(DIALOG_SETTINGS);
-                        action = SettingsDialogAction::SaveHotkeys(*draft);
-                    }
-                });
+                }
+            });
+
+            let conflict = draft.toggle == draft.pick_coord;
+            ui.row().w_fill().gap(8).items_center().children(|ui| {
+                if ui.button("恢复默认热键").ghost().small().clicked() {
+                    *draft = HotkeyConfig::default();
+                }
+                ui.spacer();
+                if ui.button("取消").outline().clicked() {
+                    ui.close_dialog(DIALOG_SETTINGS);
+                    action = SettingsDialogAction::Closed;
+                }
+                if ui.button("保存热键").primary().disabled(conflict).clicked() {
+                    ui.close_dialog(DIALOG_SETTINGS);
+                    action = SettingsDialogAction::SaveHotkeys(*draft);
+                }
             });
         });
+    });
 
     if ui.dialog_dismissed(DIALOG_SETTINGS) {
         action = SettingsDialogAction::Closed;
@@ -129,7 +145,8 @@ fn show_hotkey_row(ui: &mut Ui<'_>, binding: &mut HotkeyBinding) {
         ui.checkbox(&mut binding.modifiers.win, "Win");
         ui.spacer();
         ui.select(&mut binding.key, VirtualKey::HOTKEY_OPTIONS)
-            .w(120);
+            .small()
+            .w(110);
     });
 }
 

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cpui::{App, AppControl, Appearance, FileDialog, Tone, Ui, Waker, Window};
+use cpui::{App, AppControl, Appearance, FileDialog, IconName, Tone, Ui, Waker, Window};
 
 use crate::engine::runner::EngineHandle;
 use crate::model::action::{Action, CoordTarget};
@@ -44,6 +44,7 @@ pub struct AutoClickerApp {
     is_elevated: bool,
     hotkey_warning: Option<String>,
     selected_step_idx: usize,
+    macro_loop_expanded: bool,
     dirty: bool,
     applied_theme: Option<ThemeChoice>,
     applied_topmost: Option<bool>,
@@ -99,6 +100,7 @@ impl AutoClickerApp {
             is_elevated: is_elevated(),
             hotkey_warning: None,
             selected_step_idx: 0,
+            macro_loop_expanded: false,
             dirty: false,
             applied_theme: None,
             applied_topmost: None,
@@ -122,6 +124,13 @@ impl AutoClickerApp {
         let trigger_mode = self.config.active_profile().trigger_mode;
         self.hotkey
             .update(self.config.hotkeys, trigger_mode, self.settings_open);
+    }
+
+    fn open_settings(&mut self, ui: &mut Ui<'_>) {
+        self.hotkey_draft = self.config.hotkeys;
+        self.settings_open = true;
+        self.sync_hotkey_thread();
+        ui.open_dialog(DIALOG_SETTINGS);
     }
 
     fn persist_config(&mut self, show_success_toast: bool) {
@@ -160,7 +169,7 @@ impl AutoClickerApp {
         }
     }
 
-    /// 全局热键 F8 取点：写入当前编辑的固定坐标字段（若处于跟随鼠标模式则自动切换为固定坐标）。
+    /// 全局热键取点：写入当前编辑的固定坐标字段（若处于跟随鼠标模式则自动切换为固定坐标）。
     fn apply_picked_coord(&mut self, x: i32, y: i32) {
         let selected_idx = self.selected_step_idx;
         let profile = self.config.active_profile_mut();
@@ -306,7 +315,7 @@ impl App for AutoClickerApp {
 
         // 顶层四段式界面布局
         ui.column().fill().children(|ui| {
-            // 1. 顶部工具栏：模式切换 + 预设管理 + 主题/置顶/热键设置
+            // 1. 瘦身后的顶部工具栏：左主导航 | 中预设管理(含⋯菜单) | 右置顶图钉 + 设置齿轮
             self.show_top_bar(ui, running);
             ui.separator();
 
@@ -317,35 +326,41 @@ impl App for AutoClickerApp {
                 });
             }
 
-            // 2. 主内容区（运行期间禁止修改动作以防运行态错乱）
+            // 2. 主内容区（运行期间锁定编辑以防配置漂移）
             let mut config_changed = false;
-            ui.column().fill().disabled(running).children(|ui| {
-                let active_mode = self.config.active_profile().mode;
-                match active_mode {
-                    AppMode::Quick => {
-                        let profile = self.config.active_profile_mut();
-                        config_changed |= show_quick_panel(ui, profile, pick_hotkey, live_cursor);
+            ui.column()
+                .fill()
+                .min_w(0)
+                .disabled(running)
+                .children(|ui| {
+                    let active_mode = self.config.active_profile().mode;
+                    match active_mode {
+                        AppMode::Quick => {
+                            let profile = self.config.active_profile_mut();
+                            config_changed |=
+                                show_quick_panel(ui, profile, pick_hotkey, live_cursor);
+                        }
+                        AppMode::Macro => {
+                            let profile = self.config.active_profile_mut();
+                            config_changed |= show_macro_panel(
+                                ui,
+                                profile,
+                                &mut self.selected_step_idx,
+                                &mut self.macro_loop_expanded,
+                                running_step,
+                                pick_hotkey,
+                                live_cursor,
+                            );
+                        }
                     }
-                    AppMode::Macro => {
-                        let profile = self.config.active_profile_mut();
-                        config_changed |= show_macro_panel(
-                            ui,
-                            profile,
-                            &mut self.selected_step_idx,
-                            running_step,
-                            pick_hotkey,
-                            live_cursor,
-                        );
-                    }
-                }
-            });
+                });
             if config_changed {
                 self.dirty = true;
             }
 
             ui.separator();
 
-            // 3. 启停控制栏
+            // 3. 启停控制栏（全屏唯一主 CTA 按钮 + 可点击修改热键的键帽）
             self.show_control_bar(ui, running, toggle_hotkey, pick_hotkey);
             ui.separator();
 
@@ -353,7 +368,7 @@ impl App for AutoClickerApp {
             self.show_status_bar(ui, running, live_cursor);
         });
 
-        // 5. 模态弹窗（热键设置 / 新建与重命名预设 / 删除确认）
+        // 5. 模态弹窗（聚合设置 / 新建与重命名预设 / 删除确认）
         self.show_dialogs(ui);
     }
 }
@@ -369,6 +384,13 @@ impl AutoClickerApp {
         let can_delete = self.config.profiles.len() > 1;
         let mut active_id = self.config.active_profile_id.clone();
 
+        let mut open_create = false;
+        let mut open_rename = false;
+        let mut open_delete = false;
+        let mut open_import = false;
+        let mut open_export = false;
+        let mut open_settings_clicked = false;
+
         ui.row()
             .w_fill()
             .px(14)
@@ -377,7 +399,7 @@ impl AutoClickerApp {
             .items_center()
             .bg_surface()
             .children(|ui| {
-                // 模式切换
+                // 左侧：全局最高层级主导航
                 let mut mode = self.config.active_profile().mode;
                 let mode_changed = ui.row().disabled(running).children(|ui| {
                     ui.segmented(&mut mode).small().children(|group| {
@@ -392,13 +414,13 @@ impl AutoClickerApp {
 
                 ui.vertical_separator();
 
-                // 预设切换与管理
-                ui.text("预设").text_sm().muted();
+                // 中部：精简预设区（下拉框 + 保存 + ⋯ 更多操作菜单）
                 if ui
                     .select(&mut active_id, &profile_options)
-                    .w(150)
+                    .w(170)
                     .small()
                     .disabled(running)
+                    .tooltip("切换当前预设方案")
                     .changed()
                 {
                     self.config.active_profile_id = active_id;
@@ -406,104 +428,146 @@ impl AutoClickerApp {
                     self.sync_hotkey_thread();
                 }
 
-                let save_label = if self.dirty { "保存*" } else { "保存" };
                 if ui
-                    .button(save_label)
+                    .button("保存")
+                    .icon(IconName::Save)
                     .outline()
                     .small()
-                    .tooltip("保存全部预设和配置到本地")
+                    .tooltip(if self.dirty {
+                        "有未保存修改，点击立即保存到本地"
+                    } else {
+                        "所有修改已保存"
+                    })
                     .clicked()
                 {
                     self.persist_config(true);
                 }
-                if ui
-                    .button("+")
+
+                if self.dirty {
+                    ui.badge("未保存").primary();
+                }
+
+                let more_trigger = ui
+                    .button("更多预设操作")
+                    .icon(IconName::More)
+                    .icon_only()
                     .outline()
                     .small()
-                    .disabled(running)
-                    .tooltip("新建预设方案")
-                    .clicked()
-                {
-                    self.profile_dialog_mode = ProfileNameMode::Create;
-                    self.profile_name_input = format!("方案 {}", self.config.profiles.len() + 1);
-                    ui.open_dialog(DIALOG_PROFILE_NAME);
-                }
-                if ui
-                    .button("重命名")
-                    .ghost()
-                    .small()
-                    .disabled(running)
-                    .clicked()
-                {
-                    self.profile_dialog_mode = ProfileNameMode::Rename;
-                    self.profile_name_input = self.config.active_profile().name.clone();
-                    ui.open_dialog(DIALOG_PROFILE_NAME);
-                }
-                if ui
-                    .button("删除")
-                    .ghost()
-                    .small()
-                    .disabled(running || !can_delete)
-                    .clicked()
-                {
-                    ui.open_dialog(DIALOG_DELETE_PROFILE);
-                }
-                if ui
-                    .button("导入")
-                    .ghost()
-                    .small()
-                    .disabled(running)
-                    .clicked()
-                {
-                    ui.show_file_dialog(
-                        FILE_DIALOG_IMPORT,
-                        FileDialog::open_file()
-                            .title("导入预设方案 JSON")
-                            .filter("JSON 预设文件", &["json"]),
-                    );
-                }
-                if ui.button("导出").ghost().small().clicked() {
-                    let default_name = format!("{}.json", self.config.active_profile().name);
-                    ui.show_file_dialog(
-                        FILE_DIALOG_EXPORT,
-                        FileDialog::save_file()
-                            .title("导出当前预设方案")
-                            .file_name(default_name)
-                            .filter("JSON 预设文件", &["json"]),
-                    );
-                }
+                    .tooltip("新建、重命名、导入/导出或删除预设")
+                    .response();
+
+                ui.dropdown_menu(&more_trigger).children(|ui| {
+                    if ui
+                        .menu_item("新建预设")
+                        .icon(IconName::Plus)
+                        .disabled(running)
+                        .clicked()
+                    {
+                        open_create = true;
+                    }
+                    if ui
+                        .menu_item("重命名当前预设")
+                        .icon(IconName::Edit)
+                        .disabled(running)
+                        .clicked()
+                    {
+                        open_rename = true;
+                    }
+                    ui.menu_separator();
+                    if ui
+                        .menu_item("导入预设 (JSON)…")
+                        .icon(IconName::UploadLine)
+                        .disabled(running)
+                        .clicked()
+                    {
+                        open_import = true;
+                    }
+                    if ui
+                        .menu_item("导出当前预设 (JSON)…")
+                        .icon(IconName::DownloadLine)
+                        .clicked()
+                    {
+                        open_export = true;
+                    }
+                    ui.menu_separator();
+                    if ui
+                        .menu_item("删除当前预设")
+                        .icon(IconName::Trash)
+                        .danger()
+                        .disabled(running || !can_delete)
+                        .clicked()
+                    {
+                        open_delete = true;
+                    }
+                });
 
                 ui.spacer();
 
-                // 置顶开关、主题与热键设置
+                // 右侧：图钉图标置顶按钮 + 聚合设置按钮
+                let pin_tip = if self.config.always_on_top {
+                    "取消窗口置顶"
+                } else {
+                    "窗口置顶显示"
+                };
                 if ui
-                    .switch(&mut self.config.always_on_top, "置顶")
-                    .tooltip("保持窗口始终显示在其他窗口最前端")
-                    .changed()
-                {
-                    self.dirty = true;
-                }
-                if ui
-                    .select(&mut self.config.theme, ThemeChoice::OPTIONS)
-                    .w(96)
+                    .toggle(&mut self.config.always_on_top, "置顶")
+                    .icon(IconName::Pin)
+                    .icon_only()
+                    .outline()
                     .small()
+                    .tooltip(pin_tip)
                     .changed()
                 {
                     self.dirty = true;
                 }
+
                 if ui
-                    .button("热键设置")
+                    .button("设置")
+                    .icon(IconName::Gear)
                     .outline()
                     .small()
                     .disabled(running)
+                    .tooltip("外观主题、全局热键与权限设置")
                     .clicked()
                 {
-                    self.hotkey_draft = self.config.hotkeys;
-                    self.settings_open = true;
-                    self.sync_hotkey_thread();
-                    ui.open_dialog(DIALOG_SETTINGS);
+                    open_settings_clicked = true;
                 }
             });
+
+        if open_create {
+            self.profile_dialog_mode = ProfileNameMode::Create;
+            self.profile_name_input = format!("方案 {}", self.config.profiles.len() + 1);
+            ui.open_dialog(DIALOG_PROFILE_NAME);
+        }
+        if open_rename {
+            self.profile_dialog_mode = ProfileNameMode::Rename;
+            self.profile_name_input = self.config.active_profile().name.clone();
+            ui.open_dialog(DIALOG_PROFILE_NAME);
+        }
+        if open_delete {
+            ui.open_dialog(DIALOG_DELETE_PROFILE);
+        }
+        if open_import {
+            ui.show_file_dialog(
+                FILE_DIALOG_IMPORT,
+                FileDialog::open_file()
+                    .title("导入预设方案 JSON")
+                    .filter("JSON 预设文件", &["json"]),
+            );
+        }
+        if open_export {
+            let default_name = format!("{}.json", self.config.active_profile().name);
+            ui.show_file_dialog(
+                FILE_DIALOG_EXPORT,
+                FileDialog::save_file()
+                    .title("导出当前预设方案")
+                    .file_name(default_name)
+                    .filter("JSON 预设文件", &["json"]),
+            );
+        }
+        if open_settings_clicked {
+            self.open_settings(ui);
+        }
     }
 
     fn show_control_bar(
@@ -513,16 +577,18 @@ impl AutoClickerApp {
         toggle_hotkey: crate::model::key::HotkeyBinding,
         pick_hotkey: crate::model::key::HotkeyBinding,
     ) {
+        let mut open_settings_clicked = false;
+
         ui.row()
             .w_fill()
             .px(16)
             .py(12)
-            .gap(14)
+            .gap(12)
             .items_center()
             .bg_surface()
             .children(|ui| {
                 let mut trigger_mode = self.config.active_profile().trigger_mode;
-                ui.text("触发方式").text_sm().muted();
+                ui.text("触发方式").text_sm().truncate().muted();
                 let trigger_changed = ui.row().disabled(running).children(|ui| {
                     ui.segmented(&mut trigger_mode).small().children(|group| {
                         group.item(TriggerMode::Toggle, "热键切换");
@@ -535,23 +601,38 @@ impl AutoClickerApp {
                     self.sync_hotkey_thread();
                 }
 
-                ui.row().gap(6).items_center().children(|ui| {
-                    ui.kbd(toggle_hotkey.display_text());
-                    ui.text(match trigger_mode {
-                        TriggerMode::Toggle => "启停",
-                        TriggerMode::Hold => "按住运行",
-                    })
-                    .text_sm()
-                    .muted();
-                    ui.kbd(pick_hotkey.display_text());
-                    ui.text("取点").text_sm().muted();
-                });
+                // 可点击修改热键的快捷胶囊
+                let (_, hk_resp) = ui
+                    .row()
+                    .px(8)
+                    .py(4)
+                    .gap(6)
+                    .items_center()
+                    .rounded_md()
+                    .disabled(running)
+                    .children_with_response(|ui| {
+                        ui.kbd(toggle_hotkey.display_text());
+                        ui.text(match trigger_mode {
+                            TriggerMode::Toggle => "启停",
+                            TriggerMode::Hold => "按住",
+                        })
+                        .text_sm()
+                        .truncate()
+                        .muted();
+                        ui.kbd(pick_hotkey.display_text());
+                        ui.text("取点").text_sm().truncate().muted();
+                    });
+                ui.tooltip_with(&hk_resp, "点击修改全局热键绑定");
+                if hk_resp.clicked() && !running {
+                    open_settings_clicked = true;
+                }
 
                 ui.spacer();
 
                 if running {
                     if ui
-                        .button(format!("■ 停止运行 ({})", toggle_hotkey.display_text()))
+                        .button(format!("停止运行 ({})", toggle_hotkey.display_text()))
+                        .icon(IconName::Stop)
                         .danger()
                         .large()
                         .clicked()
@@ -559,7 +640,8 @@ impl AutoClickerApp {
                         self.stop_running("手动点击停止");
                     }
                 } else if ui
-                    .button(format!("▶ 开始运行 ({})", toggle_hotkey.display_text()))
+                    .button(format!("开始运行 ({})", toggle_hotkey.display_text()))
+                    .icon(IconName::Play)
                     .primary()
                     .large()
                     .clicked()
@@ -567,6 +649,10 @@ impl AutoClickerApp {
                     self.start_running();
                 }
             });
+
+        if open_settings_clicked {
+            self.open_settings(ui);
+        }
     }
 
     fn show_status_bar(&mut self, ui: &mut Ui<'_>, running: bool, live_cursor: (i32, i32)) {
@@ -585,33 +671,62 @@ impl AutoClickerApp {
             .items_center()
             .bg_muted()
             .children(|ui| {
-                if running {
-                    ui.badge("运行中").success();
-                } else {
-                    ui.badge("待机中");
-                }
+                // 状态指示灯 + 胶囊
+                ui.row().gap(6).items_center().children(|ui| {
+                    ui.canvas(8, 8).paint(move |p| {
+                        let color = if running {
+                            p.theme().success
+                        } else {
+                            p.theme().muted_foreground.alpha(0.6)
+                        };
+                        p.rounded(cpui::Rect::new(0.0, 0.0, 8.0, 8.0), 4.0, color);
+                    });
+                    if running {
+                        ui.badge("运行中").success();
+                    } else {
+                        ui.badge("待机中");
+                    }
+                });
 
                 let count_text = match mode {
                     AppMode::Quick => format!("已执行: {cycles} 次"),
                     AppMode::Macro => format!("已完成: {cycles} 轮 ({actions} 动作)"),
                 };
-                ui.text(count_text).text_sm().muted();
-                ui.text(format!("耗时: {mm:02}:{ss:02}")).text_sm().muted();
-                ui.text(format!("鼠标坐标: ({}, {})", live_cursor.0, live_cursor.1))
+                ui.text(count_text)
                     .text_sm()
+                    .tabular_nums(true)
+                    .truncate()
+                    .muted();
+                ui.text(format!("耗时: {mm:02}:{ss:02}"))
+                    .text_sm()
+                    .tabular_nums(true)
+                    .truncate()
+                    .muted();
+                ui.text(format!("坐标: ({}, {})", live_cursor.0, live_cursor.1))
+                    .text_sm()
+                    .tabular_nums(true)
+                    .truncate()
                     .muted();
 
                 ui.spacer();
 
                 if self.is_elevated {
-                    ui.badge("管理员权限").success();
+                    ui.badge("管理员权限")
+                        .icon(IconName::ShieldCheck)
+                        .success()
+                        .tooltip("当前以管理员权限运行，可向高权限窗口及游戏正常发送模拟输入");
                 } else {
-                    ui.badge("普通权限").warning();
+                    ui.badge("普通权限")
+                        .icon(IconName::Shield)
+                        .warning()
+                        .tooltip(
+                            "若在部分高权限程序或全屏游戏中点击无效，请点击右侧「管理员重启」提权",
+                        );
                     if ui
                         .button("管理员重启")
                         .link()
                         .small()
-                        .tooltip("若目标游戏或高权限窗口无法响应模拟点击，请使用管理员权限重启")
+                        .tooltip("保存当前配置并以管理员身份重新启动")
                         .clicked()
                     {
                         self.trigger_admin_relaunch(ui);
@@ -636,8 +751,19 @@ impl AutoClickerApp {
     }
 
     fn show_dialogs(&mut self, ui: &mut Ui<'_>) {
-        // 1. 热键与权限设置弹窗
-        match show_settings_dialog(ui, &mut self.hotkey_draft, self.is_elevated) {
+        // 1. 聚合设置弹窗（主题 + 热键 + 权限）
+        let mut theme_changed = false;
+        let action = show_settings_dialog(
+            ui,
+            &mut self.config.theme,
+            &mut theme_changed,
+            &mut self.hotkey_draft,
+            self.is_elevated,
+        );
+        if theme_changed {
+            self.dirty = true;
+        }
+        match action {
             SettingsDialogAction::None => {}
             SettingsDialogAction::SaveHotkeys(new_hk) => {
                 self.config.hotkeys = new_hk;
@@ -645,7 +771,7 @@ impl AutoClickerApp {
                 self.dirty = true;
                 self.sync_hotkey_thread();
                 self.persist_config(false);
-                self.push_toast("全局热键已更新", Tone::Success);
+                self.push_toast("全局热键与设置已保存", Tone::Success);
             }
             SettingsDialogAction::Closed => {
                 if self.settings_open {

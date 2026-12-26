@@ -10,6 +10,7 @@ use cpui::{Appearance, Locale, Options};
 
 use crate::model::profile::ThemeChoice;
 use crate::ui::AutoClickerApp;
+use crate::ui::icon::build_app_icon;
 
 fn main() -> Result<(), cpui::Error> {
     win32::dpi::enable_per_monitor_dpi_awareness();
@@ -21,13 +22,14 @@ fn main() -> Result<(), cpui::Error> {
         ThemeChoice::Dark => Appearance::Dark,
     };
 
-    let options = Options::new("AutoClicker · 鼠标键盘自动点击器")
-        .size(920, 640)
-        .min_size(780, 540)
+    let mut options = Options::new("AutoClicker · 鼠标键盘自动点击器")
+        .size(960, 660)
+        .min_size(800, 560)
         .centered()
         .always_on_top(initial_config.always_on_top)
         .appearance(appearance)
         .locale(Locale::zh_cn());
+    options.icon = build_app_icon();
 
     cpui::run(options, app)
 }

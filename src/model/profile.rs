@@ -182,14 +182,6 @@ pub enum ThemeChoice {
     Dark,
 }
 
-impl ThemeChoice {
-    pub const OPTIONS: &'static [(ThemeChoice, &'static str)] = &[
-        (Self::System, "跟随系统"),
-        (Self::Light, "浅色"),
-        (Self::Dark, "深色"),
-    ];
-}
-
 /// 全局热键配置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotkeyConfig {
